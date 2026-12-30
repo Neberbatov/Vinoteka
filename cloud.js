@@ -8,11 +8,14 @@
    if(token)headers.Authorization=`Bearer ${token}`;if(body!==undefined)headers['Content-Type']='application/json';if(prefer)headers.Prefer=prefer;
    const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),15000);
    let response,data;
+   const operation=path.startsWith('/auth/v1/verify')?'verify':path.startsWith('/auth/v1/otp')?'otp':path.includes('vinoteka_journals')?(method==='POST'?'journal-create':method==='GET'?'journal-read':'journal-write'):'api';
+   const failure=(stage,status,code)=>Object.assign(Error('Supabase не выполнил запрос.'),{stage,status,code,operation});
    try{
-    response=await fetcher(origin.origin+path,{method,headers,body:body===undefined?undefined:JSON.stringify(body),cache:'no-store',credentials:'omit',redirect:'error',signal:controller.signal});
-    data=await response.json().catch(e=>{if(controller.signal.aborted)throw e;return null;});
+    try{response=await fetcher(origin.origin+path,{method,headers,body:body===undefined?undefined:JSON.stringify(body),cache:'no-store',credentials:'omit',redirect:'error',signal:controller.signal});}
+    catch{throw failure(controller.signal.aborted?'timeout':'connection');}
+    if(response.status!==204){try{data=await response.json();}catch{if(response.ok&&operation!=='otp'&&!(operation==='journal-create'&&response.status===201))throw failure(controller.signal.aborted?'body-timeout':'body',response.status);}}
    }finally{clearTimeout(timer);}
-   if(!response.ok){const error=Error('Supabase не выполнил запрос.');error.status=response.status;error.code=data?.code??data?.error_code;throw error;}
+   if(!response.ok)throw failure('http',response.status,data?.code??data?.error_code);
    return data;
   }
   function auth(session){if(typeof session?.access_token!=='string'||!session.access_token||!session?.user?.id)throw Error('Сначала войди в аккаунт.');return session.access_token;}
