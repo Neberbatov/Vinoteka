@@ -1,0 +1,11 @@
+const {test}=require('node:test');const assert=require('node:assert/strict');
+const {selectWines,personalRating}=require('../catalog.js');
+test('старые оценки пересчитываются из 5 в 10, новая оценка имеет приоритет',()=>{assert.equal(personalRating({rating:'4.5'}),'9');assert.equal(personalRating({rating:'4.5',rating10:'8'}),'8');assert.equal(personalRating({rating:'4.5',rating10:''}),'');assert.equal(personalRating({}),'');});
+const a={name:'Янтарь',winery:'Юг',region:'Крым',style:'Белое',wineType:'Сухое',rating:'4.5',price:'900',status:'tasted'};
+const b={...a,name:'Астра',region:'Дон',style:'Красное',wineType:'Полусухое',rating:'3',price:'1200'};
+const c={...a,name:'Бриз',status:'wish',price:''};
+const wines=[a,b,c];
+test('Мои вина сортируются по названию и не включают рекомендации',()=>assert.deepEqual(selectWines(wines,'tasted',{}),[b,a]));
+test('каждый фильтр ограничивает выдачу',()=>{for(const filter of [{name:' янтарь '},{winery:'юг',region:'крым'},{style:'Белое'},{wineType:'Сухое'},{rating:'9'},{maxPrice:'900'}])assert.deepEqual(selectWines(wines,'tasted',filter),[a]);});
+test('тип совпадает целиком, цена без значения не считается нулевой',()=>{assert.deepEqual(selectWines(wines,'wish',{maxPrice:'1000'}),[]);assert.deepEqual(selectWines(wines,'tasted',{style:'Белое',region:'дон'}),[]);});
+test('поиск по журналу и рекомендациям сохраняет доступ к старым карточкам',()=>assert.deepEqual(selectWines(wines,'search',{query:'крым'}),[c,a]));

@@ -1,0 +1,29 @@
+'use strict';
+(() => {
+ const vinotekaCloudConfig=Object.freeze({url:'https://xbeszndkpwgsgjcgdtcj.supabase.co',key:'sb_publishable_qaOdg5EeftiTX2f-99IkVw_dFa2Dy3p'});
+ function createVinotekaCloud({url,key},fetcher=globalThis.fetch){
+  const origin=new URL(url);if(origin.protocol!=='https:'||origin.origin!==url||!origin.hostname.endsWith('.supabase.co')||!/^sb_publishable_[\w-]+$/.test(key))throw Error('Некорректная конфигурация облака.');
+  async function request(path,{method='GET',token,body,prefer}={}){
+   const headers={apikey:key,Accept:'application/json'};
+   if(token)headers.Authorization=`Bearer ${token}`;if(body!==undefined)headers['Content-Type']='application/json';if(prefer)headers.Prefer=prefer;
+   const response=await fetcher(origin.origin+path,{method,headers,body:body===undefined?undefined:JSON.stringify(body),cache:'no-store',credentials:'omit',redirect:'error'});
+   const data=await response.json().catch(()=>null);
+   if(!response.ok){const error=Error('Supabase не выполнил запрос.');error.status=response.status;error.code=data?.code??data?.error_code;throw error;}
+   return data;
+  }
+  function auth(session){if(typeof session?.access_token!=='string'||!session.access_token||!session?.user?.id)throw Error('Сначала войди в аккаунт.');return session.access_token;}
+  const journalPath=(session,extra={})=>`/rest/v1/vinoteka_journals?${new URLSearchParams({select:'revision,journal',owner_id:`eq.${session.user.id}`,...extra})}`;
+  function verifyCode(email,token){return request('/auth/v1/verify',{method:'POST',body:{email,token,type:'email'}});}
+  return Object.freeze({
+   sendCode:email=>request('/auth/v1/otp',{method:'POST',body:{email,create_user:false}}),verifyCode,
+   refresh:refresh_token=>request('/auth/v1/token?grant_type=refresh_token',{method:'POST',body:{refresh_token}}),
+   signOut:session=>request('/auth/v1/logout?scope=local',{method:'POST',token:auth(session)}),
+   async readJournal(session){const token=auth(session),rows=await request(journalPath(session),{token});return rows[0]??null;},
+   async createJournal(session){const token=auth(session);await request('/rest/v1/vinoteka_journals?on_conflict=owner_id',{method:'POST',token,body:{owner_id:session.user.id},prefer:'resolution=ignore-duplicates'});return this.readJournal(session);},
+   async writeJournal(session,revision,journal){const token=auth(session);if(!Number.isSafeInteger(revision)||revision<0||revision>=Number.MAX_SAFE_INTEGER)throw Error('Некорректная версия дневника.');const rows=await request(journalPath(session,{revision:`eq.${revision}`}),{method:'PATCH',token,body:{revision:revision+1,journal},prefer:'return=representation'});if(rows.length!==1){const err=Error('Дневник уже изменился на другом устройстве.');err.name='VinotekaConflict';throw err;}return rows[0];},
+   listCatalog:(session,limit=100,offset=0)=>request(`/rest/v1/vinoteka_catalog_wines?${new URLSearchParams({select:'id,name,winery,country,region,vintage,style,wine_type,grape,guide,guide_score,guide_source',publication_state:'eq.published',order:'name.asc,id.asc',limit,offset})}`,{token:auth(session)}),
+   recommend:(session,wine_id)=>request('/rest/v1/rpc/vinoteka_recommend_catalog_wine',{method:'POST',token:auth(session),body:{wine_id}}),
+  });
+ }
+ const api={createVinotekaCloud,vinotekaCloudConfig};if(typeof module!=='undefined'&&module.exports)module.exports=api;else Object.assign(globalThis,api);
+})();

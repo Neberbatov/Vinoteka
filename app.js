@@ -1,7 +1,8 @@
 'use strict';
 const $=id=>document.getElementById(id), key='vinoteka-2027-v1', form=$('wineForm'), editor=$('editor'), backup=$('backupDialog');
-const fields={name:160,year:4,region:120,grape:120,style:16,rating:3,date:10,notes:2000,guide:120,score:3,source:600,guideNotes:2000};
-let entries=[], tab='tasted', editing=null, storageOk=true;
+const fields={name:160,year:4,region:120,grape:120,style:16,rating:3,rating10:2,date:10,notes:2000,guide:120,score:3,source:600,guideNotes:2000,winery:120,wineType:80,price:11,buyAt:600,alcohol:20,bottles:40,valueScore:40,award:80,vineyard:2000,production:2000,guideTasting:2000,guideSummary:2000};
+Object.assign(fields,{country:80,tastedAt:35,catalogId:36});
+let entries=[], wineries=[], countries=[], tab='tasted', editing=null, editingWinery=null, storageOk=true;
 const text=(el,value)=>{el.textContent=value;return el;};
 const say=value=>text($('feedback'),value);
 function clean(raw){
@@ -10,25 +11,118 @@ function clean(raw){
  for(const [k,max] of Object.entries(fields)){const v=raw[k]??'';if(typeof v!=='string'||v.length>max)throw Error('Некорректное поле');entry[k]=v.trim();}
  if(!entry.name || (entry.year&&!/^\d{4}$/.test(entry.year)) || (entry.date&&!/^\d{4}-\d{2}-\d{2}$/.test(entry.date))) throw Error('Проверь название и даты');
  if(entry.rating&&!['1','1.5','2','2.5','3','3.5','4','4.5','5','1.0','2.0','3.0','4.0','5.0'].includes(entry.rating))throw Error('Оценка должна быть от 1 до 5 с шагом 0,5');
+ if(!Object.hasOwn(raw,'rating10')&&entry.rating)entry.rating10=String(Number(entry.rating)*2);
+ if(entry.rating10&&!/^(?:[1-9]|10)$/.test(entry.rating10))throw Error('Оценка должна быть целым числом от 1 до 10');
+ if(entry.tastedAt&&!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(entry.tastedAt))throw Error('Проверь дату отметки.');
+ if(entry.price&&(!/^\d{1,8}(?:\.\d{1,2})?$/.test(entry.price)||Number(entry.price)>99999999))throw Error('Проверь цену');
  if(entry.score&&(!/^\d{1,3}$/.test(entry.score)||Number(entry.score)>100))throw Error('Оценка гида должна быть от 0 до 100');
  if(entry.source&&!['https:','http:'].includes(new URL(entry.source).protocol))throw Error('Используй ссылку HTTP или HTTPS');
  return entry;
 }
 function decode(raw){if(raw?.version!==1||!Array.isArray(raw.entries)||raw.entries.length>10000)throw Error('Неизвестный формат копии');return raw.entries.map(clean);}
-try{const raw=localStorage.getItem(key);if(raw)entries=decode(JSON.parse(raw));}catch{storageOk=false;say('Не удалось открыть журнал. Существующие данные не перезаписываются.');}
-function save(next){if(!storageOk)throw Error('Хранилище недоступно');localStorage.setItem(key,JSON.stringify({version:1,entries:next}));entries=next;}
+function decodeWineries(raw){const list=raw.wineries===undefined?[]:raw.wineries;if(!Array.isArray(list)||list.length>10000)throw Error('Некорректный список виноделен.');return list.map(globalThis.cleanWinery);}
+function decodeCountries(raw){const c=raw.countries??[];if(!Array.isArray(c)||c.length>10000||c.some(x=>typeof x!=='string'||x.length>80))throw Error('Проверь список стран.');return c;}
+const countryRecords=(wines,makers)=>[...wines,...makers.map(w=>({...w,id:`winery:${w.id}`}))];
+function load(){try{const text=localStorage.getItem(key);if(text){const raw=JSON.parse(text), wines=decode(raw), makers=decodeWineries(raw);countries=countryCatalog(countryRecords(wines,makers),decodeCountries(raw));entries=wines;wineries=makers;}}catch{storageOk=false;say('Не удалось открыть журнал. Существующие данные не перезаписываются.');}}
+function save(next,nextWineries=wineries,knownCountries=countries){if(!storageOk)throw Error('Хранилище недоступно');const nextCountries=countryCatalog(countryRecords(next,nextWineries),knownCountries);localStorage.setItem(key,JSON.stringify({version:1,entries:next,wineries:nextWineries,countries:nextCountries}));entries=next;wineries=nextWineries;countries=nextCountries;}
 function node(tag,value,cls){const n=text(document.createElement(tag),value);if(cls)n.className=cls;return n;}
+let size='m',db;
+try{if(localStorage.getItem('vinoteka-density')==='s')size='s';}catch{}
+function photoOp(mode,action){
+ db??=new Promise((resolve,reject)=>{const r=indexedDB.open('vinoteka-photos',1);r.onupgradeneeded=()=>r.result.createObjectStore('photos');r.onsuccess=()=>resolve(r.result);r.onerror=()=>reject(r.error);});
+ return db.then(database=>new Promise((resolve,reject)=>{const t=database.transaction('photos',mode),r=action(t.objectStore('photos'));t.oncomplete=()=>resolve(r.result);t.onabort=()=>reject(t.error);}));
+}
+async function preparePhoto(file){
+ if(!file.type.startsWith('image/')||file.size>25_000_000)throw Error('Выбери изображение до 25 МБ.');
+ const image=await createImageBitmap(file);try{const k=Math.min(1,1200/Math.max(image.width,image.height));const canvas=document.createElement('canvas');canvas.width=Math.max(1,Math.round(image.width*k));canvas.height=Math.max(1,Math.round(image.height*k));const ctx=canvas.getContext('2d');ctx.fillStyle='#fff';ctx.fillRect(0,0,canvas.width,canvas.height);ctx.drawImage(image,0,0,canvas.width,canvas.height);return await new Promise((resolve,reject)=>canvas.toBlob(b=>b?resolve(b):reject(Error('Не удалось сохранить фото.')),'image/jpeg',.84));}finally{image.close();}
+}
+function options(id,values){const el=$(id),current=el.value;el.length=1;for(const value of [...new Set(values.filter(Boolean))])el.add(new Option(value,value));el.value=values.includes(current)?current:'';}
+function fillCountries(el,values,first,other=false){el.replaceChildren(new Option(first,''));for(const c of values)el.add(new Option(`${countryFlag(c)} ${c}`,c));if(other)el.add(new Option('Другое','__other'));}
+function refreshCountryFilter(id){const el=$(id),preferred=el.value;fillCountries(el,countryCatalog(countryRecords(entries,wineries),countries,1),'Любая');el.value=[...el.options].some(o=>o.value===preferred)?preferred:'';}
+function openCountryPicker(id,country=''){const el=$(id),custom=$(id+'Other'),items=countryCatalog([],countries),value=countryName(country);fillCountries(el,items,'Не указана',true);el.value=value&&!items.includes(value)?'__other':value;custom.value=el.value==='__other'?value:'';el.onchange=()=>{custom.parentElement.hidden=el.value!=='__other';custom.required=el.value==='__other';};el.onchange();}
+function readCountry(id){return countryName($(id).value==='__other'?$(id+'Other').value:$(id).value);}
+const priceText=e=>e.price&&`${Number(e.price).toLocaleString('ru-RU')} ₽`;
+const ratingText=e=>e.rating10&&`${e.rating10}/10`;
+function parameters(e){return [['Винодельня',e.winery],['Регион',e.region],['Вид',e.style],['Тип',e.wineType],['Оценка',ratingText(e)],['Цена',priceText(e)]];}
+function specs(e){const table=node('dl','','specs');for(const [k,v] of parameters(e)){const row=node('div','','spec');row.append(node('dt',k),node('dd',v||'—'));table.append(row);}return table;}
+const detailTitle=$('detailTitle');
+let detailOrigin='tasted';
+function closeWineDetail(){ $('wineDetail').close();tab=detailOrigin;render(); }
+function updateTaste(e){try{const next=changeTasted(e,new Date().toISOString());save(entries.map(row=>row.id===e.id?next:row));say(next.status==='tasted'?'Вино добавлено в «Мои вина».':'Вино возвращено в «Рекомендации».');render();openDetail(next,true);}catch(err){text($('tasteStatus'),err.message);}}
+function openDetail(e,keepOrigin=false){
+ if(!keepOrigin)detailOrigin=tab;
+ const dlg=$('wineDetail'),tasted=e.status==='tasted';dlg.querySelector('.taste-controls')?.remove();const controls=node('div','','taste-controls'),hint=node('p',tasted?'Пробовал':'Пробовал · удерживай 3 с','taste-hint');hint.id='tasteStatus';hint.setAttribute('role','status');
+ controls.append(tastingButton(tasted,()=>{const stamp=e.tastedAt?new Date(e.tastedAt):null;const date=stamp&&!Number.isNaN(stamp.valueOf())?stamp.toLocaleDateString('ru-RU'):e.date?e.date.split('-').reverse().join('.'):'Дата не указана';text(hint,tasted?date:'Удерживай 3 секунды');},()=>updateTaste(e)),hint);dlg.querySelector('header').prepend(controls);
+ text(detailTitle,e.name);const body=$('detailBody');body.replaceChildren();
+ const section=(parent,label,value)=>{const block=node('section','','wine-detail-section');block.append(node('h3',label));if(label==='Где купить'&&/^https?:\/\//i.test(value)){try{const url=new URL(value);const a=node('a',value);a.href=url.href;a.target='_blank';a.rel='noopener noreferrer';block.append(a);}catch{}}if(block.childElementCount===1)block.append(node('p',value||'Не указано','notes'));parent.append(block);};
+ const spread=node('div','','guide-spread'),visual=node('div','','guide-visual'),copy=node('div','','guide-copy');spread.append(visual,copy);body.append(spread);
+ const badge=node('div','','guide-badge');badge.append(node('strong',e.score||'—'),node('small','балл гида'));visual.append(badge);if(e.award)visual.append(node('p',e.award,'guide-award'));
+ const placeholder=node('p','Нет фото','guide-no-photo');visual.append(placeholder);
+ photoOp('readonly',store=>store.get(e.id)).then(blob=>{if(!blob||!placeholder.isConnected)return;const img=document.createElement('img');img.alt=`Бутылка: ${e.name}`;img.className='guide-bottle';const url=URL.createObjectURL(blob);img.onload=img.onerror=()=>URL.revokeObjectURL(url);img.src=url;placeholder.replaceWith(img);}).catch(()=>{});
+ copy.append(detailTitle,countryFlagButton(e.country));const type=[e.style,e.wineType].filter(Boolean).join(' · ');if(type)copy.append(node('p',type,'guide-type'));
+ const facts=node('dl','','guide-facts');for(const [label,value] of [['Регион',e.region],['Винодельня',e.winery],['Год урожая',e.year],['Алкоголь',e.alcohol],['Тираж',e.bottles],['Цена / качество',e.valueScore],['Сорт винограда',e.grape]]){const row=node('div','','');row.append(node('dt',label),node('dd',value||'—'));facts.append(row);}copy.append(facts);
+ for(const [label,value] of [['Виноградник',e.vineyard],['Производство',e.production],['Дегустация',e.guideTasting],['Рекомендации',e.guideNotes],['Резюме',e.guideSummary]])section(copy,label,value);
+ if(e.guide)copy.append(node('p',e.guide,'guide-type'));if(e.source){const a=node('a','Источник оценки');a.href=e.source;a.target='_blank';a.rel='noopener noreferrer';copy.append(a);}
+ const personal=node('div','','guide-personal');personal.append(node('h3',tasted?'Личный дневник':'Покупка'));body.append(personal);
+ const extra=tasted?[['Моё мнение',e.notes],['Моя оценка',ratingText(e)]]:[];for(const [label,value] of [...extra,['Где купить',e.buyAt],['Цена',priceText(e)]])section(personal,label,value);
+ $('editDetail').onclick=()=>{dlg.close();openEditor(e);};if(!dlg.open)dlg.showModal();else controls.querySelector('button').focus({preventScroll:true});
+}
 function render(){
  for(const b of document.querySelectorAll('[data-tab]')) b.setAttribute('aria-pressed',String(b.dataset.tab===tab));
- const query=$('search').value.trim().toLocaleLowerCase('ru');const list=$('list');list.replaceChildren();
- const visible=entries.filter(e=>e.status===tab&&Object.keys(fields).some(k=>e[k].toLocaleLowerCase('ru').includes(query)));
- if(!visible.length){const empty=node('div','','empty');empty.append(node('h2',query?'Ничего не найдено':tab==='tasted'?'Пока нет дегустаций':'Пока нет рекомендаций'),node('p',query?'Попробуй другое название, сорт или регион.':tab==='tasted'?'Добавь первое вино и запиши, чем оно запомнилось.':'Сохрани вино из гида, чтобы не забыть попробовать.'));list.append(empty);return;}
- for(const e of visible){const card=node('article','','entry');const content=node('div','','details');const meta=[e.style,e.region,e.grape,e.year].filter(Boolean).join(' · ');if(meta)content.append(node('p',meta,'meta'));content.append(node('h2',e.name));if(e.date)content.append(node('p',e.date.split('-').reverse().join('.'),'meta'));const scores=node('div','','scores');if(e.rating)scores.append(node('span',`Моя ${e.rating.replace('.',',')}/5`));if(e.score)scores.append(node('span',`Гид ${e.score}/100`));if(scores.childElementCount)content.append(scores);if(e.notes)content.append(node('p',e.notes,'notes'));if(e.guide||e.guideNotes)content.append(node('p',[e.guide,e.guideNotes].filter(Boolean).join(' — '),'guide'));if(e.source){const a=node('a','Источник оценки');a.href=e.source;a.target='_blank';a.rel='noopener noreferrer';content.append(a);}const edit=node('button','Редактировать','quiet edit');edit.onclick=()=>openEditor(e);card.append(content,edit);list.append(card);}
+ $('add').classList.toggle('is-floating',tab==='tasted');
+ const wineryMode=tab==='wineries';$('wineryPanel').hidden=!wineryMode;$('wineTools').hidden=wineryMode;$('list').hidden=wineryMode;
+ for(const b of document.querySelectorAll('[data-size]')) b.setAttribute('aria-pressed',String(b.dataset.size===size));
+ $('searchPanel').hidden=tab!=='search';$('filters').hidden=wineryMode;
+ if(wineryMode){renderWineries();return;}
+ options('styleFilter',[...form.elements.style.options].map(o=>o.value));options('typeFilter',entries.map(e=>e.wineType).sort());options('ratingFilter',Array.from({length:10},(_,i)=>String(i+1)));refreshCountryFilter('wineCountryFilter');
+ const filters=Object.fromEntries(new FormData($('filterForm')));if(tab==='search')filters.query=$('search').value;
+ const list=$('list');list.className=`size-${size}`;list.replaceChildren();const visible=globalThis.selectWines(entries,tab,filters);
+ if(!visible.length){const empty=node('div','','empty');empty.append(node('h2',Object.values(filters).some(Boolean)?'Ничего не найдено':tab==='wish'?'Пока нет рекомендаций':'Пока нет вин'));list.append(empty);return;}
+ for(const e of visible){const card=node('article','','entry');const content=node('div','','details');const title=node('button',e.name,'wine-title');title.onclick=()=>openDetail(e);const h=node('h2','','entry-title');h.append(title);if(e.country)h.append(countryFlagButton(e.country));content.append(h,specs(e));const placeholder=node('span','Нет фото','bottle');card.append(placeholder,content);list.append(card);
+  photoOp('readonly',store=>store.get(e.id)).then(blob=>{if(!blob||!placeholder.isConnected)return;const button=node('button','','bottle');button.setAttribute('aria-label',`Увеличить фото: ${e.name}`);const img=document.createElement('img');img.alt='';const url=URL.createObjectURL(blob);img.onload=img.onerror=()=>URL.revokeObjectURL(url);img.src=url;button.append(img);button.onclick=()=>{const large=$('largePhoto');if(large.dataset.url)URL.revokeObjectURL(large.dataset.url);large.dataset.url=URL.createObjectURL(blob);large.src=large.dataset.url;$('photoDialog').showModal();};placeholder.replaceWith(button);}).catch(()=>{});
+ }
 }
-function openEditor(entry){editing=entry?.id??null;form.reset();for(const k of Object.keys(fields))form.elements.namedItem(k).value=entry?.[k]??'';form.elements.status.value=entry?.status??tab;text($('formTitle'),entry?'Редактировать запись':'Добавить вино');$('remove').hidden=!entry;text($('formError'),'');editor.showModal();}
-form.onsubmit=event=>{event.preventDefault();try{const entry=clean({...Object.fromEntries(new FormData(form)),id:editing??(globalThis.crypto?.randomUUID?.()??`${Date.now()}-${Math.random().toString(36).slice(2)}`)});save(editing?entries.map(e=>e.id===editing?entry:e):[entry,...entries]);tab=entry.status;$('search').value='';editor.close();say('Запись сохранена.');render();}catch(e){text($('formError'),e.message||'Не удалось сохранить запись.');}};
+const wineryEditor=$('wineryEditor'),wineryForm=$('wineryForm');
+function renderWineries(){
+ refreshCountryFilter('wineryCountryFilter');const list=$('wineryList'),q=$('winerySearch').value,country=$('wineryCountryFilter').value;list.replaceChildren();const results=globalThis.findWineries(wineries,q).filter(w=>!country||countryName(w.country).toLocaleLowerCase('ru')===country.toLocaleLowerCase('ru'));
+ if(!results.length){const empty=node('div','','empty');empty.append(node('h2',q.trim()||country?'Ничего не найдено':'Пока нет виноделен'));list.append(empty);return;}
+ for(const w of results){const card=node('article','','entry'),content=node('div','','details');if(w.region)content.append(node('p',w.region,'meta'));content.append(node('h2',w.name));if(w.country)content.append(countryFlagButton(w.country));if(w.summary)content.append(node('p',w.summary,'notes'));
+ const type={guide:'Винный гид',web:'Интернет',assistant:'Рекомендация ассистента',personal:'Личная заметка'}[w.sourceType];const caption=[type,w.source].filter(Boolean).join(' · ');
+ if(w.url){const a=node('a',caption||'Источник');a.href=w.url;a.target='_blank';a.rel='noopener noreferrer';content.append(a);}else if(caption)content.append(node('p',caption,'meta'));
+ const button=node('button','Редактировать','quiet edit');button.type='button';button.onclick=()=>openWinery(w);card.append(content,button);list.append(card);}
+}
+function openWinery(w){editingWinery=w?.id??null;wineryForm.reset();if(w)for(const [k,v] of Object.entries(w)){const field=wineryForm.elements.namedItem(k);if(field)field.value=v;}openCountryPicker('wineryCountry',w?.country);text($('wineryTitle'),w?'Редактировать винодельню':'Добавить винодельню');text($('wineryError'),'');$('removeWinery').hidden=!w;wineryEditor.showModal();}
+function initCatalog(){
+ initPhotoPicker();
+ const field=(tag,id,label,parent)=>{const wrapper=node('label',label),input=node(tag,'');input.id=id;wrapper.append(input);parent.append(wrapper);return input;};
+ field('select','wineCountryFilter','Страна',$('filterForm')).name='country';
+ const makerFilter=field('select','wineryCountryFilter','Страна',$('wineryPanel'));
+ $('wineryList').before(makerFilter.closest('label'));
+ field('select','wineryCountry','Страна',wineryForm);
+ const other=field('input','wineryCountryOther','Другая страна',wineryForm);other.maxLength=80;
+ wineryForm.querySelector('header').after($('wineryCountry').closest('label'),other.closest('label'));
+ $('addWinery').onclick=()=>openWinery();$('closeWinery').onclick=()=>wineryEditor.close();$('winerySearch').oninput=renderWineries;$('wineryCountryFilter').onchange=renderWineries;
+ wineryForm.onsubmit=event=>{event.preventDefault();try{const w=globalThis.cleanWinery({...Object.fromEntries(new FormData(wineryForm)),country:readCountry('wineryCountry'),id:editingWinery??(globalThis.crypto?.randomUUID?.()??`${Date.now()}-${Math.random()}`)});save(entries,editingWinery?wineries.map(x=>x.id===editingWinery?w:x):[w,...wineries]);$('winerySearch').value='';wineryEditor.close();say('Справка сохранена.');renderWineries();}catch(e){text($('wineryError'),e.message);}};
+ $('removeWinery').onclick=()=>{if(!editingWinery||!confirm('Удалить справку о винодельне?'))return;try{save(entries,wineries.filter(w=>w.id!==editingWinery));wineryEditor.close();say('Справка удалена.');renderWineries();}catch(e){text($('wineryError'),e.message);}};
+ for(const b of document.querySelectorAll('[data-size]')) b.onclick=()=>{size=b.dataset.size;try{localStorage.setItem('vinoteka-density',size);}catch{}render();};
+ $('filterForm').oninput=render;$('filterForm').onsubmit=e=>e.preventDefault();$('filterForm').onreset=()=>setTimeout(render,0);
+ $('closeDetail').onclick=closeWineDetail;bindDetailSwipe($('wineDetail'),closeWineDetail);$('closePhoto').onclick=()=>$('photoDialog').close();$('photoDialog').onclose=()=>{const img=$('largePhoto');if(img.dataset.url)URL.revokeObjectURL(img.dataset.url);delete img.dataset.url;img.removeAttribute('src');};
+}
+function showPersonalInputs(){const hidden=form.elements.status.value==='wish';for(const name of ['rating10','notes','date'])form.elements[name].closest('label').hidden=hidden;}
+let pickedPhoto=null,previewUrl='';
+function showPickedPhoto(blob){const img=$('winePhotoPreview');if(previewUrl)URL.revokeObjectURL(previewUrl);previewUrl=blob?URL.createObjectURL(blob):'';if(previewUrl)img.src=previewUrl;else img.removeAttribute('src');img.hidden=!blob;text($('chooseWinePhoto'),blob?'Заменить фото':'Добавить фото');}
+function photoChoices(open){$('winePhotoOptions').hidden=!open;$('chooseWinePhoto').setAttribute('aria-expanded',String(open));}
+function initPhotoPicker(){
+ $('chooseWinePhoto').onclick=()=>photoChoices($('winePhotoOptions').hidden);
+ $('openWineGallery').onclick=()=>$('winePhoto').click();$('openWineCamera').onclick=()=>$('wineCamera').click();
+ for(const id of ['winePhoto','wineCamera'])$(id).onchange=e=>{const file=e.target.files[0];e.target.value='';if(!file)return;const warning=$('winePhotoError');if(!file.type.startsWith('image/')||file.size>25_000_000){text(warning,'Выбери изображение до 25 МБ.');warning.hidden=false;return;}warning.hidden=true;pickedPhoto=file;showPickedPhoto(file);photoChoices(false);$('chooseWinePhoto').focus({preventScroll:true});};
+ editor.addEventListener('close',()=>{pickedPhoto=null;showPickedPhoto(null);});
+}
+function openEditor(entry){editing=entry?.id??null;form.reset();pickedPhoto=null;showPickedPhoto(null);photoChoices(false);$('winePhotoError').hidden=true;for(const k of Object.keys(fields)){const input=form.elements.namedItem(k);if(input)input.value=entry?.[k]??'';}openCountryPicker('wineCountry',entry?.country);form.elements.status.value=entry?.status??(tab==='wish'?'wish':'tasted');form.elements.status.onchange=showPersonalInputs;showPersonalInputs();text($('formTitle'),entry?'Редактировать запись':'Новое вино');$('remove').hidden=!entry;text($('formError'),'');editor.showModal();editor.scrollTop=0;if(entry)photoOp('readonly',store=>store.get(entry.id)).then(blob=>{if(blob&&editor.open&&editing===entry.id&&!pickedPhoto)showPickedPhoto(blob);}).catch(()=>{});}
+form.onsubmit=async event=>{event.preventDefault();const button=form.querySelector('[type=submit]');button.disabled=true;const id=editing,file=pickedPhoto;try{const raw=Object.fromEntries(new FormData(form)),old=entries.find(x=>x.id===id);const stamp=raw.status==='tasted'?(old?.status==='tasted'?old.tastedAt:new Date().toISOString()):'';const entry=clean({...raw,catalogId:old?.catalogId??'',country:readCountry('wineCountry'),tastedAt:stamp,id:id??(globalThis.crypto?.randomUUID?.()??`${Date.now()}-${Math.random().toString(36).slice(2)}`)});if(file){const blob=await preparePhoto(file);await photoOp('readwrite',store=>store.put(blob,entry.id));}save(id?entries.map(e=>e.id===id?entry:e):[entry,...entries]);tab=entry.status;$('search').value='';editor.close();say('Запись сохранена.');render();}catch(e){text($('formError'),e.message||'Не удалось сохранить запись.');}finally{button.disabled=false;}};
 $('remove').onclick=()=>{if(!editing||!confirm('Удалить эту запись из журнала?'))return;try{save(entries.filter(e=>e.id!==editing));editor.close();say('Запись удалена.');render();}catch(e){text($('formError'),e.message);}};
 $('search').oninput=render;for(const b of document.querySelectorAll('[data-tab]'))b.onclick=()=>{tab=b.dataset.tab;say('');render();};$('add').onclick=()=>openEditor();$('closeEditor').onclick=()=>editor.close();$('backup').onclick=()=>{text($('backupStatus'),'');backup.showModal();};$('closeBackup').onclick=()=>backup.close();
-$('export').onclick=()=>{const link=node('a','');const url=URL.createObjectURL(new Blob([JSON.stringify({version:1,entries},null,2)],{type:'application/json'}));link.href=url;link.download='vinoteka-backup.json';link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};
-$('importFile').onchange=async event=>{const file=event.target.files[0];if(!file)return;try{if(file.size>8_000_000)throw Error('Файл больше 8 МБ');const incoming=decode(JSON.parse(await file.text()));const ids=new Set(entries.map(e=>e.id));const fresh=incoming.filter(e=>!ids.has(e.id)&&ids.add(e.id));if(fresh.length)save([...fresh,...entries]);render();text($('backupStatus'),`Добавлено записей: ${fresh.length}.`);}catch(e){text($('backupStatus'),`Не удалось импортировать файл. ${e.message}`);}finally{event.target.value='';}};
-render();if('serviceWorker' in navigator&&window.isSecureContext)navigator.serviceWorker.register('./sw.js').catch(()=>say('Офлайн-режим недоступен.'));
+$('export').onclick=()=>{const link=node('a','');const url=URL.createObjectURL(new Blob([JSON.stringify({version:1,entries,wineries,countries},null,2)],{type:'application/json'}));link.href=url;link.download='vinoteka-backup.json';link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};
+function uniqueIncoming(incoming,existing){const ids=new Set(existing.map(e=>e.id));return incoming.filter(e=>!ids.has(e.id)&&ids.add(e.id));}
+$('importFile').onchange=async event=>{const file=event.target.files[0];if(!file)return;try{if(file.size>8_000_000)throw Error('Файл больше 8 МБ');const raw=JSON.parse(await file.text());const fresh=uniqueIncoming(decode(raw),entries),newWineries=uniqueIncoming(decodeWineries(raw),wineries),known=decodeCountries(raw);if(fresh.length||newWineries.length||known.length)save([...fresh,...entries],[...newWineries,...wineries],[...countries,...known]);render();text($('backupStatus'),`Добавлено вин: ${fresh.length}. Виноделен: ${newWineries.length}.`);}catch(e){text($('backupStatus'),`Не удалось импортировать файл. ${e.message}`);}finally{event.target.value='';}};
+document.addEventListener('DOMContentLoaded',()=>{load();initCatalog();render();});if('serviceWorker' in navigator&&window.isSecureContext)navigator.serviceWorker.register('./sw.js').catch(()=>say('Офлайн-режим недоступен.'));
