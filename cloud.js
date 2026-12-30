@@ -12,9 +12,19 @@
    return data;
   }
   function auth(session){if(typeof session?.access_token!=='string'||!session.access_token||!session?.user?.id)throw Error('Сначала войди в аккаунт.');return session.access_token;}
+  async function photo(session,id,blob){
+   const token=auth(session),uuid=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+   if(!uuid.test(session.user.id)||!uuid.test(id))throw Error('Недопустимый адрес фото.');
+   const path=`/storage/v1/object/${blob?'':'authenticated/'}vinoteka-photos/${session.user.id}/${id}.jpg`;
+   const headers={apikey:key,Authorization:`Bearer ${token}`};if(blob)headers['Content-Type']='image/jpeg';
+   const response=await fetcher(origin.origin+path,{method:blob?'POST':'GET',headers,body:blob,cache:'no-store',credentials:'omit',redirect:'error'});
+   if(!response.ok){const error=Error('Не удалось получить или сохранить фото.');error.status=response.status;throw error;}
+   return blob?undefined:response.blob();
+  }
   const journalPath=(session,extra={})=>`/rest/v1/vinoteka_journals?${new URLSearchParams({select:'revision,journal',owner_id:`eq.${session.user.id}`,...extra})}`;
   function verifyCode(email,token){return request('/auth/v1/verify',{method:'POST',body:{email,token,type:'email'}});}
   return Object.freeze({
+   readPhoto:(session,id)=>photo(session,id),writePhoto:(session,id,blob)=>photo(session,id,blob),
    sendCode:email=>request('/auth/v1/otp',{method:'POST',body:{email,create_user:false}}),verifyCode,
    refresh:refresh_token=>request('/auth/v1/token?grant_type=refresh_token',{method:'POST',body:{refresh_token}}),
    signOut:session=>request('/auth/v1/logout?scope=local',{method:'POST',token:auth(session)}),
