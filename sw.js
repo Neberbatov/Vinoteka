@@ -1,5 +1,5 @@
 'use strict';
-const version='10', prefix='vinoteka-2027:'+self.registration.scope+':', cache=prefix+version;
+const version='11', prefix='vinoteka-2027:'+self.registration.scope+':', cache=prefix+version;
 const shell=['./','./index.html','./style.css','./catalog.css','./wine-guide.css','./wine-interactions.css','./wine-editor.css','./app.js','./catalog.js','./wineries.js','./wine-interactions.js','./cloud.js','./account.js','./app.webmanifest','./apple.png','./icon-192.png','./icon-512.png'].map(path=>path.endsWith('.js')?`${path}?v=${version}`:path);
 const assets=new Set(shell.map(p=>new URL(p,self.registration.scope).href));
 self.addEventListener('install',e=>e.waitUntil(caches.open(cache).then(c=>c.addAll(shell.map(path=>new Request(new URL(path,self.registration.scope),{cache:'reload'})))).then(()=>self.skipWaiting())));

@@ -21,9 +21,13 @@
    if(!uuid.test(session.user.id)||!uuid.test(id))throw Error('Недопустимый адрес фото.');
    const path=`/storage/v1/object/${blob?'':'authenticated/'}vinoteka-photos/${session.user.id}/${id}.jpg`;
    const headers={apikey:key,Authorization:`Bearer ${token}`};if(blob)headers['Content-Type']='image/jpeg';
-   const response=await fetcher(origin.origin+path,{method:blob?'POST':'GET',headers,body:blob,cache:'no-store',credentials:'omit',redirect:'error'});
-   if(!response.ok){const error=Error('Не удалось получить или сохранить фото.');error.status=response.status;throw error;}
-   return blob?undefined:response.blob();
+   const body=blob?await blob.arrayBuffer():undefined;
+   const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),20000);
+   try{
+    const response=await fetcher(origin.origin+path,{method:blob?'POST':'GET',headers,body,cache:'no-store',credentials:'omit',redirect:'error',signal:controller.signal});
+    if(!response.ok){const error=Error(blob?`Сервер отклонил загрузку фото (HTTP ${response.status}).`:'Не удалось получить фото.');error.status=response.status;throw error;}
+    return blob?undefined:await response.blob();
+   }catch(e){if(blob&&!e.status)throw Error('Не удалось загрузить фото. Проверь интернет и повтори сохранение.');throw e;}finally{clearTimeout(timer);}
   }
   const journalPath=(session,extra={})=>`/rest/v1/vinoteka_journals?${new URLSearchParams({select:'revision,journal',owner_id:`eq.${session.user.id}`,...extra})}`;
   function verifyCode(email,token){return request('/auth/v1/verify',{method:'POST',body:{email,token,type:'email'}});}

@@ -42,7 +42,17 @@ function photoOp(mode,action){
 }
 async function preparePhoto(file){
  if(!file.type.startsWith('image/')||file.size>25_000_000)throw Error('Выбери изображение до 25 МБ.');
- const image=await createImageBitmap(file);try{const k=Math.min(1,1200/Math.max(image.width,image.height));const canvas=document.createElement('canvas');canvas.width=Math.max(1,Math.round(image.width*k));canvas.height=Math.max(1,Math.round(image.height*k));const ctx=canvas.getContext('2d');ctx.fillStyle='#fff';ctx.fillRect(0,0,canvas.width,canvas.height);ctx.drawImage(image,0,0,canvas.width,canvas.height);return await new Promise((resolve,reject)=>canvas.toBlob(b=>b?resolve(b):reject(Error('Не удалось сохранить фото.')),'image/jpeg',.84));}finally{image.close();}
+ let image,objectUrl;
+ try{
+  try{image=await createImageBitmap(file);}catch{
+   objectUrl=URL.createObjectURL(file);image=new Image();
+   await new Promise((resolve,reject)=>{image.onload=resolve;image.onerror=()=>reject(Error('Не удалось открыть фото. Попробуй выбрать JPEG или PNG.'));image.src=objectUrl;});
+  }
+  const w=image.naturalWidth??image.width,h=image.naturalHeight??image.height,k=Math.min(1,1200/Math.max(w,h));
+  const canvas=document.createElement('canvas');canvas.width=Math.max(1,Math.round(w*k));canvas.height=Math.max(1,Math.round(h*k));
+  const ctx=canvas.getContext('2d');ctx.fillStyle='#fff';ctx.fillRect(0,0,canvas.width,canvas.height);ctx.drawImage(image,0,0,canvas.width,canvas.height);
+  return await new Promise((resolve,reject)=>canvas.toBlob(b=>b?resolve(b):reject(Error('Не удалось подготовить фото.')),'image/jpeg',.84));
+ }finally{image?.close?.();if(objectUrl)URL.revokeObjectURL(objectUrl);}
 }
 function options(id,values){const el=$(id),current=el.value;el.length=1;for(const value of [...new Set(values.filter(Boolean))])el.add(new Option(value,value));el.value=values.includes(current)?current:'';}
 function fillCountries(el,values,first,other=false){el.replaceChildren(new Option(first,''));for(const c of values)el.add(new Option(`${countryFlag(c)} ${c}`,c));if(other)el.add(new Option('Другое','__other'));}
