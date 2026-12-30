@@ -29,3 +29,14 @@ test('a complete update activates without waiting for old windows to close',asyn
  await finished;
  assert.equal(activated,true,'new offline shell is still waiting on an old window');
 });
+test('navigation prefers fresh HTML and falls back to the installed shell offline',async()=>{
+ let handler,response,online=true;
+ const base='https://example.test/Vinoteka/';
+ const self={registration:{scope:base},addEventListener:(type,fn)=>{if(type==='fetch')handler=fn;}};
+ const old=new Response('installed'),fresh=new Response('published');
+ runInNewContext(read('sw.js'),{self,URL,Request,AbortController,setTimeout,clearTimeout,caches:{open:async()=>({match:async()=>old})},fetch:async()=>{if(!online)throw Error('offline');return fresh;}});
+ const navigate=path=>{response=undefined;handler({request:{method:'GET',mode:'navigate',url:base+path},respondWith:p=>{response=p;}});return response;};
+ assert.equal(await navigate(''),fresh);
+ online=false;assert.equal(await navigate('?check=1'),old);
+ assert.equal(navigate('connection-check.html'),undefined);
+});
