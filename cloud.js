@@ -43,6 +43,7 @@
    async createJournal(session){const token=auth(session);await request('/rest/v1/vinoteka_journals?on_conflict=owner_id',{method:'POST',token,body:{owner_id:session.user.id},prefer:'resolution=ignore-duplicates'});return this.readJournal(session);},
    async writeJournal(session,revision,journal){const token=auth(session);if(!Number.isSafeInteger(revision)||revision<0||revision>=Number.MAX_SAFE_INTEGER)throw Error('Некорректная версия дневника.');const rows=await request(journalPath(session,{revision:`eq.${revision}`}),{method:'PATCH',token,body:{revision:revision+1,journal},prefer:'return=representation'});if(rows.length!==1){const err=Error('Дневник уже изменился на другом устройстве.');err.name='VinotekaConflict';throw err;}return rows[0];},
    listCatalog:(session,limit=100,offset=0)=>request(`/rest/v1/vinoteka_catalog_wines?${new URLSearchParams({select:'id,name,winery,country,region,vintage,style,wine_type,grape,guide,guide_score,guide_source',publication_state:'eq.published',order:'name.asc,id.asc',limit,offset})}`,{token:auth(session)}),
+   submitCatalog:(session,body)=>request('/rest/v1/vinoteka_catalog_wines?select=id',{method:'POST',token:auth(session),body,prefer:'return=representation'}),
    recommend:(session,wine_id)=>request('/rest/v1/rpc/vinoteka_recommend_catalog_wine',{method:'POST',token:auth(session),body:{wine_id}}),
   });
  }
