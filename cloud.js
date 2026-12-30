@@ -6,8 +6,12 @@
   async function request(path,{method='GET',token,body,prefer}={}){
    const headers={apikey:key,Accept:'application/json'};
    if(token)headers.Authorization=`Bearer ${token}`;if(body!==undefined)headers['Content-Type']='application/json';if(prefer)headers.Prefer=prefer;
-   const response=await fetcher(origin.origin+path,{method,headers,body:body===undefined?undefined:JSON.stringify(body),cache:'no-store',credentials:'omit',redirect:'error'});
-   const data=await response.json().catch(()=>null);
+   const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),15000);
+   let response,data;
+   try{
+    response=await fetcher(origin.origin+path,{method,headers,body:body===undefined?undefined:JSON.stringify(body),cache:'no-store',credentials:'omit',redirect:'error',signal:controller.signal});
+    data=await response.json().catch(e=>{if(controller.signal.aborted)throw e;return null;});
+   }finally{clearTimeout(timer);}
    if(!response.ok){const error=Error('Supabase не выполнил запрос.');error.status=response.status;error.code=data?.code??data?.error_code;throw error;}
    return data;
   }
