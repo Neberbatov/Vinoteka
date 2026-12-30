@@ -10,7 +10,7 @@ test('updated HTML bypasses previous script URLs and remains usable offline',asy
  const scripts=[...html.matchAll(/<script\b[^>]*\bsrc="([^"]+)"/g)].map(m=>m[1]);
  assert.ok(scripts.length);
  let install,finished,precached;
- const self={registration:{scope:'https://example.test/Vinoteka/'},addEventListener:(type,fn)=>{if(type==='install')install=fn;}};
+ const self={registration:{scope:'https://example.test/Vinoteka/'},addEventListener:(type,fn)=>{if(type==='install')install=fn;},skipWaiting:async()=>{}};
  runInNewContext(read('sw.js'),{self,URL,Request,caches:{open:async()=>({addAll:async paths=>{precached=Array.from(paths,p=>typeof p==='string'?p:p.url);}})}});
  install({waitUntil:p=>{finished=p;}});
  await finished;
@@ -19,4 +19,13 @@ test('updated HTML bypasses previous script URLs and remains usable offline',asy
   assert.ok(precached.includes(src)||precached.includes(new URL(src,self.registration.scope).href),`${src} not available offline`);
  }
  assert.equal(new Set(scripts.map(src=>new URL(src,self.registration.scope).search)).size,1);
+});
+
+test('a complete update activates without waiting for old windows to close',async()=>{
+ let install,finished,installed=false,activated=false;
+ const self={registration:{scope:'https://example.test/Vinoteka/'},addEventListener:(type,fn)=>{if(type==='install')install=fn;},skipWaiting:async()=>{assert.equal(installed,true);activated=true;}};
+ runInNewContext(read('sw.js'),{self,URL,Request,caches:{open:async()=>({addAll:async()=>{installed=true;}})}});
+ install({waitUntil:p=>{finished=p;}});
+ await finished;
+ assert.equal(activated,true,'new offline shell is still waiting on an old window');
 });
