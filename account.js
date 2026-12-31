@@ -26,11 +26,6 @@ async function activeSession(){
  if(cloudSession!==current&&cloudSession!==renewed||renewed?.user?.id!==current.user.id)throw Error('Сессия изменилась. Войди заново.');
  cloudSession=renewed;return renewed;
 }
-function showCloudJournal(row){
- if(!Number.isSafeInteger(row?.revision)||row.revision<0)throw Error('Не удалось открыть облачный дневник.');
- const wines=decode(row.journal),makers=decodeWineries(row.journal),known=decodeCountries(row.journal);
- revision=row.revision;entries=wines;wineries=makers;countries=countryCatalog(countryRecords(wines,makers),known);
-}
 function accountIssue(e,fallback,operation='response'){
  const reasons={connection:'ошибка соединения',timeout:'истекло время ожидания',body:'не удалось прочитать ответ','body-timeout':'истекло время чтения ответа',http:'сервер отклонил запрос',format:'неожиданный формат данных'};
  return `${fallback} (${e.operation??operation}: ${reasons[e.stage]??reasons.format}${Number.isInteger(e.status)?`, HTTP ${e.status}`:''}).`;
@@ -71,30 +66,35 @@ function initAccount(){
    pendingSession=session;rememberSession(session);codeForm.reset();state();
   }
   const session=pendingSession;message('Код принят. Открываем дневник…');
-  try{const row=await cloud.readJournal(session)??await cloud.createJournal(session);openJournal(session,row,true);}catch(e){if(e.status===401){pendingSession=null;writeAccountKey(sessionKey,null);state();throw Error('Вход истёк. Запроси свежий код.');}throw Error(accountIssue(e,'Код принят, но дневник не открылся. Новый код не нужен','journal-format'));}
+  try{const row=await cloud.readJournal(session)??await cloud.createJournal(session);await openJournal(session,row,true);}catch(e){if(e.status===401){pendingSession=null;writeAccountKey(sessionKey,null);state();throw Error('Вход истёк. Запроси свежий код.');}throw Error(accountIssue(e,'Код принят, но дневник не открылся. Новый код не нужен','journal-format'));}
  },e=>e.message);};
- $('syncJournal').onclick=()=>void perform(async()=>{if(saving)throw Error('Дождись завершения сохранения.');showCloudJournal(await cloud.readJournal(await activeSession()));render();importOffer();message('Дневник обновлён.');},e=>e.message||'Не удалось обновить дневник.');
+ $('syncJournal').onclick=()=>void perform(async()=>{if(saving)throw Error('Дождись завершения сохранения.');if(pendingWines.length){await syncPending();importOffer();message(pendingWines.length?'Изменения сохранены на устройстве. Проверь статус синхронизации.':'Дневник синхронизирован.');return;}const session=await activeSession();await showCloudJournal(await cloud.readJournal(session),session.user.id);render();importOffer();message('Дневник обновлён.');},e=>e.message||'Не удалось обновить дневник.');
  importButton.onclick=()=>void perform(async()=>{
   if(!cloudSession||saving)throw Error('Дождись завершения сохранения.');
+  if(pendingWines.length)throw Error('Сначала дождись синхронизации карточек.');
   if(!$('accountDialog').open)return;
   const count=importOffer();if(!count)return;
   if(!confirm(`Скопировать локальные вина (${count}) в этот аккаунт? На устройстве они останутся.`))return;
   saving=true;message('Копируем локальные вина…');
   try{
-   const session=await activeSession();showCloudJournal(await cloud.readJournal(session));
-   const local=localWines(),before=entries.length;
-   const next=await planLocalImport(entries,local,async id=>{const photo=await photoOp('readonly',store=>store.get(id));if(!photo)return '';const photoId=crypto.randomUUID();await cloud.writePhoto(session,photoId,photo);return photoId;});
+   const session=await activeSession(),row=canonicalJournal(await cloud.readJournal(session)),remote=row.journal;
+   const local=localWines(),before=remote.entries.length;
+   const next=await planLocalImport(remote.entries,local,async id=>{const photo=await photoOp('readonly',store=>store.get(id));if(!photo)return '';const photoId=crypto.randomUUID();await cloud.writePhoto(session,photoId,photo);return photoId;});
    if(next.length!==before){
-    const known=countryCatalog(countryRecords(next,wineries),countries);
-    const result=await cloud.writeJournal(session,revision,{version:1,entries:next,wineries,countries:known});
-    showCloudJournal(result);if(next.slice(before).every(e=>e.status==='wish'))tab='wish';
+    const known=countryCatalog(countryRecords(next,remote.wineries),remote.countries);
+    const result=await cloud.writeJournal(session,row.revision,{version:1,entries:next,wineries:remote.wineries,countries:known});
+    await showCloudJournal(result,session.user.id);if(next.slice(before).every(e=>e.status==='wish'))tab='wish';
    }
    render();importOffer();message(next.length===before?'Все локальные вина уже есть в аккаунте.':`Добавлено вин: ${next.length-before}. Локальные копии сохранены.`);
   }finally{saving=false;}
  },()=> 'Не удалось завершить копирование. Локальные вина остались на устройстве. Можно повторить.');
- $('signOut').onclick=()=>void perform(async()=>{if(saving)throw Error('Дождись завершения сохранения.');const session=cloudSession;writeAccountKey(sessionKey,null);cloudSession=null;entries=[];wineries=[];countries=[];revision=0;storageOk=true;email='';emailForm.reset();emailForm.elements.email.value=readAccountKey(emailKey)??'';codeForm.reset();$('detailBody').replaceChildren();text(detailTitle,'');form.reset();wineryForm.reset();$('filterForm').reset();$('search').value='';$('winerySearch').value='';$('wineryList').replaceChildren();$('list').replaceChildren();tab='tasted';load();render();state();say('Открыт локальный дневник.');dialog.close();if(session)await cloud.signOut(session).catch(()=>{});},e=>e.message);
- function openJournal(session,row,interactive){
-  showCloudJournal(row);cloudSession=session;pendingSession=null;tab='tasted';$('filterForm').reset();$('search').value='';state();message('');render();
+ $('signOut').onclick=()=>void perform(async()=>{if(saving)throw Error('Дождись завершения сохранения.');const session=cloudSession;writeAccountKey(sessionKey,null);cloudSession=null;pauseJournalSync();updateSyncState();entries=[];wineries=[];countries=[];revision=0;storageOk=true;email='';emailForm.reset();emailForm.elements.email.value=readAccountKey(emailKey)??'';codeForm.reset();$('detailBody').replaceChildren();text(detailTitle,'');form.reset();wineryForm.reset();$('filterForm').reset();$('winerySearch').value='';$('wineryList').replaceChildren();$('list').replaceChildren();tab='tasted';load();render();state();say('Открыт локальный дневник.');dialog.close();if(session)await cloud.signOut(session).catch(()=>{});},e=>e.message);
+ async function openJournal(session,row,interactive,snapshot){
+  const owner=session.user.id;
+  const cleanRow=canonicalJournal(row);
+  const model=snapshot??await outbox.remember(owner,cleanRow).catch(()=>({row:cleanRow,ops:[]}));
+  if(!interactive&&(rememberedSession()?.user.id!==owner||$('editor').open||$('wineryEditor').open||saving))throw Error('Восстановление отложено. Закрой редактор и открой «Войти».');
+  cloudSession=session;pendingSession=null;pauseJournalSync();displayJournal(model);scheduleSync(0);tab='tasted';$('filterForm').reset();state();message('');render();
   if(importOffer()){message('На устройстве есть вина, которых нет в аккаунте. Скопировать их?');say('Локальные вина можно добавить через «Аккаунт».');}
   else{say('Открыт облачный дневник.');if(interactive)dialog.close();}
  }
@@ -102,11 +102,18 @@ function initAccount(){
   const saved=rememberedSession();if(!saved||busy||cloudSession||email)return;
   void perform(async()=>{
    message('Восстанавливаем вход…');
+   const cached=await outbox.read(saved.user.id).catch(()=>null);
+   if(cached?.row){
+    await openJournal(saved,cached.row,false,cached);
+    if(!cached.ops.length){
+     try{const session=await activeSession();const row=await cloud.readJournal(session);if(row&&journalOwner()===saved.user.id)await showCloudJournal(row,saved.user.id);if(!editor.open&&!wineryEditor.open)render();}
+     catch{message('Открыта копия дневника на устройстве.');}
+    }
+    return;
+   }
    const session=saved.expires_at>Date.now()/1000+60?saved:await renewSession(saved);
    const row=await cloud.readJournal(session)??await cloud.createJournal(session);
-   if(rememberedSession()?.user.id!==session.user.id)return;
-   if($('editor').open||$('wineryEditor').open||saving)throw Error('Восстановление отложено. Закрой редактор и открой «Войти».');
-   openJournal(session,row,false);
+   await openJournal(session,row,false);
   },e=>{if(expiredRefresh(e)){const current=rememberedSession();if(current?.refresh_token===saved.refresh_token||current?.user.id===saved.user.id)writeAccountKey(sessionKey,null);return 'Сессия истекла. Войди по коду.';}return 'Не удалось восстановить вход. Открой «Войти», чтобы повторить.';});
  }
  state();restore();

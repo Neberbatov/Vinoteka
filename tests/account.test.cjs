@@ -6,7 +6,7 @@ const setup=(storage=new Map())=>{
  get('accountDialog').querySelectorAll=()=>buttons;
  let deliver,accept;const sends=new Promise(r=>deliver=r),verifies=new Promise(r=>accept=r);const calls=[];
  const callsForRead=[];
- const ctx={cloudSession:null,vinotekaCloudConfig:{},localStorage:{getItem:k=>storage.get(k)??null,setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},createVinotekaCloud:()=>({sendCode:a=>{calls.push(['send',a]);return sends;},verifyCode:(a,c)=>{calls.push(['verify',a,c]);return verifies;},readJournal:async()=>{callsForRead.push('read');throw Object.assign(Error('test'),{stage:'body',status:200,operation:'journal-read'});}}),$:get,text:(e,value)=>{e.textContent=value;}};
+ const ctx={outbox:{read:async()=>null},cloudSession:null,vinotekaCloudConfig:{},localStorage:{getItem:k=>storage.get(k)??null,setItem:(k,v)=>storage.set(k,v),removeItem:k=>storage.delete(k)},createVinotekaCloud:()=>({sendCode:a=>{calls.push(['send',a]);return sends;},verifyCode:(a,c)=>{calls.push(['verify',a,c]);return verifies;},readJournal:async()=>{callsForRead.push('read');throw Object.assign(Error('test'),{stage:'body',status:200,operation:'journal-read'});}}),$:get,text:(e,value)=>{e.textContent=value;}};
  runInNewContext(readFileSync(require.resolve('../account.js'),'utf8')+'\ninitAccount()',ctx);
  const submit=form=>form.onsubmit({preventDefault(){}});
  return {get,email,code,submit,deliver,accept,calls,callsForRead};
