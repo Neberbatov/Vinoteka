@@ -49,7 +49,17 @@ function initAccount(){
  if(readAccountKey(emailKey))emailForm.elements.email.value=readAccountKey(emailKey);
  function state(){emailForm.hidden=!!cloudSession||!!email;codeForm.hidden=!!cloudSession||!email;const label=codeInput.closest?.('label'),submit=codeForm.querySelector?.('[type=submit]');if(label)label.hidden=!!pendingSession;codeInput.required=!pendingSession;if(submit)text(submit,pendingSession?'Повторить открытие дневника':'Войти по коду');$('signedIn').hidden=!cloudSession;text($('account'),cloudSession?'Аккаунт':'Войти');text($('accountEmail'),cloudSession?.user?.email??email);}
  async function perform(action,onError){if(busy)return;busy=true;const buttons=[...dialog.querySelectorAll('button')].filter(b=>b!==close);buttons.forEach(b=>b.disabled=true);try{await action();}catch(e){message(onError(e));}finally{busy=false;buttons.forEach(b=>b.disabled=false);}}
- $('account').onclick=()=>{state();importOffer();dialog.showModal();if(!cloudSession&&!email)restore();};close.onclick=()=>dialog.close();
+ const tg=$('telegramPairing'), tgStatus=$('telegramPairStatus'), tgStart=$('telegramPairStart'), tgUnlink=$('telegramPairUnlink'), tgConfirm=$('telegramPairConfirm'), tgCode=$('telegramPairCode'), tgLink=$('telegramPairLink');
+ const tgUuid=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+ const tgReset=()=>{tgConfirm.hidden=true;tgCode.value='';tgLink.removeAttribute('href');};
+ const tgLinked=linked=>{tgStart.hidden=linked;tgUnlink.hidden=!linked;text(tgStatus,linked?'Telegram привязан.':'Telegram не привязан.');};
+ const tgAction=fn=>void perform(async()=>{if(!cloudSession||!dialog.open)return;try{await fn(await activeSession());}catch{text(tgStatus,'Не удалось выполнить привязку. Проверь интернет и повтори.');}},e=>e.message);
+ const tgRefresh=()=>tgAction(async session=>{const linked=await cloud.telegramStatus(session);if(typeof linked!=='boolean')throw Error();tgLinked(linked);});
+ tg.ontoggle=()=>{if(tg.open)tgRefresh();};
+ tgStart.onclick=()=>tgAction(async session=>{tgReset();const ticket=await cloud.telegramStart(session);if(typeof ticket!=='string'||!tgUuid.test(ticket))throw Error();tgLink.href='https://t.me/Vinoteka_byDK_bot?start='+ticket;tgConfirm.hidden=false;text(tgStatus,'Открой бота и нажми «Старт». Ссылка действует 5 минут.');});
+ $('telegramPairSave').onclick=()=>tgAction(async session=>{const code=tgCode.value.trim();if(!tgUuid.test(code)){text(tgStatus,'Вставь код привязки из сообщения бота целиком.');return;}const linked=await cloud.telegramConfirm(session,code);if(linked!==true){text(tgStatus,'Код не подошёл или истёк. Проверь код либо начни привязку заново.');return;}tgReset();tgLinked(true);});
+ tgUnlink.onclick=()=>{if(confirm('Отвязать Telegram от этого аккаунта?'))tgAction(async session=>{await cloud.telegramUnlink(session);tgReset();tgLinked(false);});};
+ $('account').onclick=()=>{state();importOffer();dialog.showModal();if(tg.open)tgRefresh();if(!cloudSession&&!email)restore();};close.onclick=()=>dialog.close();
  $('changeEmail').onclick=()=>{delivery=null;pendingSession=null;email='';codeForm.reset();message('');state();};
  emailForm.onsubmit=e=>{e.preventDefault();if(busy||email||cloudSession)return;
   const attempt={address:emailForm.elements.email.value.trim()};if(!attempt.address)return;
@@ -88,7 +98,7 @@ function initAccount(){
    render();importOffer();message(next.length===before?'Все локальные вина уже есть в аккаунте.':`Добавлено вин: ${next.length-before}. Локальные копии сохранены.`);
   }finally{saving=false;}
  },()=> 'Не удалось завершить копирование. Локальные вина остались на устройстве. Можно повторить.');
- $('signOut').onclick=()=>void perform(async()=>{if(saving)throw Error('Дождись завершения сохранения.');const session=cloudSession;writeAccountKey(sessionKey,null);cloudSession=null;pauseJournalSync();updateSyncState();entries=[];wineries=[];countries=[];revision=0;storageOk=true;email='';emailForm.reset();emailForm.elements.email.value=readAccountKey(emailKey)??'';codeForm.reset();$('detailBody').replaceChildren();text(detailTitle,'');form.reset();wineryForm.reset();$('filterForm').reset();$('winerySearch').value='';$('wineryList').replaceChildren();$('list').replaceChildren();tab='tasted';load();render();state();say('Открыт локальный дневник.');dialog.close();if(session)await cloud.signOut(session).catch(()=>{});},e=>e.message);
+ $('signOut').onclick=()=>void perform(async()=>{if(saving)throw Error('Дождись завершения сохранения.');const session=cloudSession;writeAccountKey(sessionKey,null);cloudSession=null;tgReset();tg.open=false;tgLinked(false);pauseJournalSync();updateSyncState();entries=[];wineries=[];countries=[];revision=0;storageOk=true;email='';emailForm.reset();emailForm.elements.email.value=readAccountKey(emailKey)??'';codeForm.reset();$('detailBody').replaceChildren();text(detailTitle,'');form.reset();wineryForm.reset();$('filterForm').reset();$('winerySearch').value='';$('wineryList').replaceChildren();$('list').replaceChildren();tab='tasted';load();render();state();say('Открыт локальный дневник.');dialog.close();if(session)await cloud.signOut(session).catch(()=>{});},e=>e.message);
  async function openJournal(session,row,interactive,snapshot){
   const owner=session.user.id;
   const cleanRow=canonicalJournal(row);

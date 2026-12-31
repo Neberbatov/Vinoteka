@@ -97,6 +97,18 @@ function mockSupabase(context, localURL, state = {
       }
       assert.ok(emails[owner], `Missing or invalid auth on ${method} ${path}`);
       if (path === '/auth/v1/logout') return send({});
+      if (path.startsWith('/rest/v1/rpc/vinoteka_telegram_')) {
+        state.links??=new Set();
+        const code='33333333-3333-4333-8333-333333333333';
+        if(path.endsWith('_status'))return send(state.links.has(owner));
+        if(path.endsWith('_start'))return send('44444444-4444-4444-8444-444444444444');
+        if(path.endsWith('_confirm')){
+          if(req.postDataJSON().p_confirmation!==code)return send(false);
+          state.links.add(owner);return send(true);
+        }
+        assert.ok(path.endsWith('_unlink'));state.links.delete(owner);
+        return route.fulfill({status:204});
+      }
       if (path === '/rest/v1/vinoteka_catalog_wines') return send([
         {id:'public-1',name:'Открытое красное',winery:'Тестовая винодельня',country:'Италия',style:'Красное',wine_type:'Сухое'},
         {id:'public-2',name:'Открытое белое',winery:'Тестовая винодельня',country:'Франция',style:'Белое',wine_type:'Сухое'},
@@ -213,7 +225,7 @@ async function until(predicate, message) {
   assert.ok(predicate(), message);
 }
 
-if (process.env.VINOTEKA_PREVIOUS_ROOT) test('an open v15 PWA upgrades without deleting an existing local wine', {timeout: 30000}, async t=>{
+if (process.env.VINOTEKA_PREVIOUS_ROOT) test('an open v16 PWA upgrades without deleting an existing local wine', {timeout: 30000}, async t=>{
   let current=process.env.VINOTEKA_PREVIOUS_ROOT;
   const url=await startServer(t,()=>current),browser=await launch();
   t.after(()=>browser.close());
@@ -221,7 +233,7 @@ if (process.env.VINOTEKA_PREVIOUS_ROOT) test('an open v15 PWA upgrades without d
   page.setDefaultTimeout(5000);
   await page.goto(url);
   await page.waitForFunction(()=>navigator.serviceWorker.controller!==null);
-  assert.match(await page.locator('footer').innerText(),/v15/);
+  assert.match(await page.locator('footer').innerText(),/v16/);
   await page.locator('#add').click();
   await fillCard(page,{name:'Вино до обновления'},'apple.png');
   await submit(page,'Вино до обновления','old local wine');
@@ -233,10 +245,28 @@ if (process.env.VINOTEKA_PREVIOUS_ROOT) test('an open v15 PWA upgrades without d
   });
   await context.setOffline(true);
   await page.reload();
-  assert.match(await page.locator('footer').innerText(),/v16/);
+  assert.match(await page.locator('footer').innerText(),/v17/);
   assert.deepEqual(await page.locator('nav [data-tab]').allTextContents(),['Мои вина','Рекомендации','Винодельни','Каталог']);
   await card(page,'Вино до обновления').waitFor();
   await imageSize(page,'Вино до обновления');
+});
+
+test('Telegram pairing UI opens the dedicated bot, confirms and unlinks', {timeout:30000}, async t=>{
+  const url=await startServer(t),browser=await launch();t.after(()=>browser.close());
+  const context=await browser.newContext(),{state,ready}=mockSupabase(context,url);await ready;
+  const page=await context.newPage();page.setDefaultTimeout(5000);
+  await page.goto(url);await signIn(page,A);
+  await page.locator('#account').click();await page.locator('#telegramPairing summary').click();
+  await page.getByText('Telegram не привязан.',{exact:true}).waitFor();
+  await page.locator('#telegramPairStart').click();
+  await page.locator('#telegramPairLink').waitFor();
+  assert.equal(await page.locator('#telegramPairLink').getAttribute('href'),'https://t.me/Vinoteka_byDK_bot?start=44444444-4444-4444-8444-444444444444');
+  await page.locator('#telegramPairCode').fill('33333333-3333-4333-8333-333333333333');
+  await page.locator('#telegramPairSave').click();await page.getByText('Telegram привязан.',{exact:true}).waitFor();
+  assert.deepEqual([...state.links],[A]);
+  page.once('dialog',d=>d.accept());await page.locator('#telegramPairUnlink').click();
+  await page.getByText('Telegram не привязан.',{exact:true}).waitFor();
+  assert.equal(state.links.size,0);assert.deepEqual(state.problems,[]);
 });
 
 for (const mode of ['create', 'edit']) {
