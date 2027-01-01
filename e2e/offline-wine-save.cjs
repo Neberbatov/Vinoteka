@@ -399,7 +399,7 @@ test('manual sync reports a rejected write without losing the recommendation', {
   assert.ok(state.rows.get(A).journal.entries.some(entry=>entry.name===name));
 });
 
-if (process.env.VINOTEKA_PREVIOUS_ROOT) test('an open v18 PWA upgrades without deleting an existing local wine', {timeout: 30000}, async t=>{
+if (process.env.VINOTEKA_PREVIOUS_ROOT) test('an open v19 PWA upgrades without deleting an existing local wine', {timeout: 30000}, async t=>{
   let current=process.env.VINOTEKA_PREVIOUS_ROOT;
   const url=await startServer(t,()=>current),browser=await launch();
   t.after(()=>browser.close());
@@ -407,7 +407,7 @@ if (process.env.VINOTEKA_PREVIOUS_ROOT) test('an open v18 PWA upgrades without d
   page.setDefaultTimeout(5000);
   await page.goto(url);
   await page.waitForFunction(()=>navigator.serviceWorker.controller!==null);
-  assert.match(await page.locator('footer').innerText(),/v18/);
+  assert.match(await page.locator('footer').innerText(),/v19/);
   await page.locator('#add').click();
   await fillCard(page,{name:'Вино до обновления'},'apple.png');
   await submit(page,'Вино до обновления','old local wine');
@@ -419,7 +419,7 @@ if (process.env.VINOTEKA_PREVIOUS_ROOT) test('an open v18 PWA upgrades without d
   });
   await context.setOffline(true);
   await page.reload();
-  assert.match(await page.locator('footer').innerText(),/v19/);
+  assert.match(await page.locator('footer').innerText(),/v20/);
   assert.deepEqual(await page.locator('nav [data-tab]').allTextContents(),['Мои вина','Рекомендации','Винодельни','Каталог']);
   await card(page,'Вино до обновления').waitFor();
   await imageSize(page,'Вино до обновления');
