@@ -27,7 +27,8 @@ def handle_message(message, claim, send):
     ticket, chat = parsed
     code = claim(ticket, chat)
     if code:
-        send(chat, f'Код привязки «Винотеки»:\n\n{code}\n\nВставь его в приложении, где начал привязку. Никому не пересылай код.')
+        send(chat, 'Код привязки придёт отдельным сообщением. Скопируй его и вставь в «Винотеке», где начал привязку. Никому не пересылай код.')
+        send(chat, code)
     else:
         send(chat, 'Ссылка больше не действует. Создай новую в аккаунте «Винотеки».')
 
@@ -44,7 +45,32 @@ def main():
     if not dsn or not ca or not re.fullmatch(r'[0-9]+:[A-Za-z0-9_-]+', token):
         raise SystemExit('Missing dedicated pairing configuration')
     import psycopg
+    from telegram_preview import MAX_BYTES, Drafts, preview_photo, recognize_with_detail, render_draft
+    from telegram_vintage import VintagePrompts
+    from wine_web import enrich_wine
     opener = build_opener(NoRedirect())
+    vision_key = os.environ.get('VINOTEKA_YANDEX_API_KEY')
+    vision_folder = os.environ.get('VINOTEKA_YANDEX_FOLDER_ID')
+    attempts = []
+    drafts = Drafts()
+    vintage = VintagePrompts()
+
+    def lookup(label):
+        return enrich_wine(label, vision_key, vision_folder)
+
+    def render_answer(label):
+        try:
+            return render_draft(label, lookup(label))
+        except Exception:
+            return render_draft(label)
+
+    def permit(chat):
+        now = time.monotonic()
+        attempts[:] = [(stamp, uid) for stamp, uid in attempts if now-stamp < 3600]
+        if len(attempts) >= 30 or sum(uid == chat for _, uid in attempts) >= 5:
+            return False
+        attempts.append((now, chat))
+        return True
 
     def api(method, **params):
         data = json.dumps(params).encode()
@@ -66,6 +92,21 @@ def main():
     def send(chat, text):
         return api('sendMessage', chat_id=chat, text=text)
 
+    def linked(chat):
+        with psycopg.connect(dsn, sslmode='verify-full', sslrootcert=ca, connect_timeout=8) as db:
+            row = db.execute('select vinoteka_pairing.photo_preview_allowed(%s::bigint)', (chat,)).fetchone()
+            return bool(row and row[0] is True)
+
+    def download(file_id):
+        path = api('getFile', file_id=file_id)['file_path']
+        if not re.fullmatch(r'photos/[A-Za-z0-9_-]+\.jpg', path):
+            raise ValueError('Unexpected Telegram photo path')
+        with opener.open(f'https://api.telegram.org/file/bot{token}/{path}', timeout=15) as res:
+            data = res.read(MAX_BYTES + 1)
+        if len(data) > MAX_BYTES:
+            raise ValueError('Photo too large')
+        return data
+
     try:
         if api('getMe')['username'].casefold() != BOT.casefold() or api('getWebhookInfo').get('url'):
             raise RuntimeError('Wrong bot or active webhook')
@@ -80,7 +121,25 @@ def main():
                 print('Pairing worker ready', flush=True)
                 ready = True
             for update in updates:
-                handle_message(update.get('message', {}), claim, send)
+                message = update.get('message', {})
+                if vision_key and vision_folder and message.get('photo'):
+                    result = preview_photo(message, linked, download,
+                        lambda image: recognize_with_detail(image, vision_key, vision_folder, opener.open), permit, drafts,
+                        enrich=lookup)
+                    if result:
+                        sent = send(*result)
+                        if result[1].startswith('Черновик ·') or result[1].startswith('Не удалось прочитать название'):
+                            drafts.remember_reply(result[0], sent.get('message_id'))
+                        current = drafts.latest.get(result[0]) if result[1].startswith('Черновик ·') else None
+                        if prompt := vintage.offer(message, current[1] if current else {}):
+                            send(result[0], prompt)
+                else:
+                    if answer := vintage.answer(message, linked, render_answer, drafts.apply_manual_year):
+                        sent = send(*answer)
+                        if answer[1].startswith('Черновик ·'):
+                            drafts.remember_reply(answer[0], sent.get('message_id'))
+                    else:
+                        handle_message(message, claim, send)
                 offset = update['update_id'] + 1
         except Exception as exc:
             print('Pairing worker retry:', type(exc).__name__, flush=True)

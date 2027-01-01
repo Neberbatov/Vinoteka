@@ -37,7 +37,11 @@ function newLocalWines(existing,local){
 }
 async function planLocalImport(existing,local,copyPhoto){
  const next=[...existing];
- for(const e of newLocalWines(existing,local))next.push({...e,photoId:await copyPhoto(e.id)});
+ for(const e of newLocalWines(existing,local)){
+  const photoIds=[];
+  for(const id of winePhotoRefs(e)){const copied=await copyPhoto(id);if(copied)photoIds.push(copied);}
+  next.push({...e,photoIds,photoId:photoIds[0]??''});
+ }
  return next;
 }
 function localWines(){try{const raw=localStorage.getItem(key);return raw?decode(JSON.parse(raw)):[];}catch{return [];}}
@@ -89,7 +93,7 @@ function initAccount(){
   try{
    const session=await activeSession(),row=canonicalJournal(await cloud.readJournal(session)),remote=row.journal;
    const local=localWines(),before=remote.entries.length;
-   const next=await planLocalImport(remote.entries,local,async id=>{const photo=await photoOp('readonly',store=>store.get(id));if(!photo)return '';const photoId=crypto.randomUUID();await cloud.writePhoto(session,photoId,photo);return photoId;});
+   const next=await planLocalImport(remote.entries,local,async id=>{const photo=await localPhoto(id);if(!photo)return '';const photoId=crypto.randomUUID();await cloud.writePhoto(session,photoId,photo);return photoId;});
    if(next.length!==before){
     const known=countryCatalog(countryRecords(next,remote.wineries),remote.countries);
     const result=await cloud.writeJournal(session,row.revision,{version:1,entries:next,wineries:remote.wineries,countries:known});

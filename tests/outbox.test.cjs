@@ -7,11 +7,22 @@ test('a stale editor cannot silently replace a newer pending version',()=>{
  a.throws(()=>stageWine(first,'b',base,wine('Second edit')),{name:'VinotekaLocalConflict'});
 });
 test('successive local saves retain the original server base and photo after a restart',()=>{
- const {stageWine,overlayWines}=outbox(),base=wine('Old'),first=wine('New','one','photo'),last=wine('Latest','one','photo'),photo=new Blob(['jpeg']);
- const staged=stageWine(undefined,'a',base,first,photo);
+ const {stageWine,overlayWines,pendingPhotoIds}=outbox(),base=wine('Old'),first=wine('New','one','photo'),last=wine('Latest','one','photo');
+ const staged={token:'a',next:first,base,prior:[],photo:true}; // v17's already-persisted operation.
  const resumed=stageWine(structuredClone(staged),'b',first,last);
- a.deepEqual(resumed.base,base);a.deepEqual(resumed.next,last);a.equal(resumed.photo.size,4);
+ a.deepEqual(resumed.base,base);a.deepEqual(resumed.next,last);a.deepEqual(pendingPhotoIds(resumed),['photo']);
  a.deepEqual(overlayWines(j(base),[resumed]).entries,[last]);
+});
+test('outbox reuses pending uploads by ID and drops removed photos',()=>{
+ const {stageWine,pendingPhotoIds,mergeWine}=outbox();
+ const gallery=(...photoIds)=>({...wine('Wine','one',photoIds[0]??''),photoIds});
+ const base=gallery('public'),first=gallery('public','one','removed'),latest=gallery('two','one','public');
+ const staged=stageWine(undefined,'a',base,first,['one','removed']);
+ const resumed=stageWine(structuredClone(staged),'b',structuredClone(first),latest,['two']);
+ a.deepEqual(pendingPhotoIds(resumed),['two','one']);
+ a.equal(mergeWine(j(structuredClone(base)),resumed).state,'write');
+ a.equal(mergeWine(j(structuredClone(latest)),resumed).state,'done');
+ a.equal(mergeWine(j(gallery('public','two','one')),resumed).state,'conflict');
 });
 test('different remote edits are preserved; conflicting writes are held, and replays are idempotent',()=>{
  const {stageWine,mergeWine}=outbox(),base=wine('Old'),next=wine('New'),peer=wine('Peer','two');

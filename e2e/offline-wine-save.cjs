@@ -121,6 +121,10 @@ function mockSupabase(context, localURL, state = {
           const bytes = req.postDataBuffer();
           assert.equal(req.headers()['content-type'], 'image/jpeg');
           assert.deepEqual([...bytes.subarray(0, 3)], [255, 216, 255]);
+          if (state.photos.size && state.blockAdditionalPhotos) {
+            state.blockedPhotos=(state.blockedPhotos??0)+1;
+            return route.abort('failed');
+          }
           state.photos.set(key, bytes);
           state.uploads.push({ owner, key });
           return send({ Key: key });
@@ -225,7 +229,114 @@ async function until(predicate, message) {
   assert.ok(predicate(), message);
 }
 
-if (process.env.VINOTEKA_PREVIOUS_ROOT) test('an open v16 PWA upgrades without deleting an existing local wine', {timeout: 30000}, async t=>{
+const galleryInput = page => page.locator('#winePhoto');
+const photoTiles = page => page.locator('#winePhotoPreviews .editor-photo-item');
+const makePrimary = (page,index) => photoTiles(page).nth(index).getByRole('button',{name:'Сделать основным'}).click();
+const removePhoto = (page,index) => photoTiles(page).nth(index).getByRole('button',{name:'Удалить фото'}).click();
+async function gallerySizes(page,name,count) {
+  await card(page,name).click();
+  await page.waitForFunction(count=>[...document.querySelectorAll('#detailBody .guide-bottle')].filter(img=>img.naturalWidth).length===count,count);
+  const sizes=await page.locator('#detailBody .guide-bottle').evaluateAll(imgs=>imgs.map(img=>img.naturalWidth));
+  await page.locator('#closeDetail').click();
+  return sizes;
+}
+
+test('local legacy photo remains primary, with up to three editable photos', {timeout:30000}, async t=>{
+  const url=await startServer(t),browser=await launch();t.after(()=>browser.close());
+  const page=await browser.newPage({viewport:{width:390,height:844}});page.setDefaultTimeout(5000);
+  await page.goto(url);await page.waitForFunction(()=>navigator.serviceWorker.controller!==null);
+  await page.evaluate(async()=>{
+    const blob=await (await fetch('./apple.png')).blob();
+    localStorage.setItem('vinoteka-2027-v1',JSON.stringify({version:1,entries:[{id:'legacy',name:'Старая этикетка',status:'tasted'}]}));
+    await new Promise((ok,fail)=>{const req=indexedDB.open('vinoteka-photos',1);req.onupgradeneeded=()=>req.result.createObjectStore('photos');req.onsuccess=()=>{const tx=req.result.transaction('photos','readwrite');tx.objectStore('photos').put(blob,'legacy');tx.oncomplete=()=>{req.result.close();ok();};tx.onabort=fail;};req.onerror=fail;});
+  });
+  const name='Старая этикетка';
+  await page.reload();await openEdit(page,name);
+  await photoTiles(page).first().waitFor();
+  assert.equal(await photoTiles(page).first().getByText('Основное',{exact:true}).count(),1);
+  await galleryInput(page).setInputFiles(['icon-192.png','icon-512.png','apple.png'].map(file=>resolve(root,file)));
+  assert.equal(await photoTiles(page).count(),3);
+  assert.equal(await page.locator('#chooseWinePhoto').isDisabled(),true);
+  await makePrimary(page,2);await submit(page,name,'Set primary');
+  assert.equal((await imageSize(page,name))[0],512);
+  assert.deepEqual(await gallerySizes(page,name,3),[512,180,192]);
+  await openEdit(page,name);await removePhoto(page,1);await removePhoto(page,0);
+  await submit(page,name,'Remove non-primary then primary');
+  await page.context().setOffline(true);await page.reload();
+  assert.equal((await imageSize(page,name))[0],192);
+  assert.deepEqual(await gallerySizes(page,name,1),[192]);
+  await openEdit(page,name);await removePhoto(page,0);await submit(page,name,'Remove last');
+  await page.reload();await card(page,name).waitFor();
+  assert.equal(await page.locator('#list .bottle').innerText(),'Нет фото');
+  assert.deepEqual(await gallerySizes(page,name,0),[]);
+});
+
+test('JSON import without photo files leaves all three photo slots available', {timeout:20000}, async t=>{
+  const url=await startServer(t),browser=await launch();t.after(()=>browser.close());
+  const page=await browser.newPage();page.setDefaultTimeout(5000);await page.goto(url);
+  const name='Запись из копии', photoIds=[A,B,'33333333-3333-4333-8333-333333333333'];
+  await page.locator('#backup').click();
+  await page.locator('#importFile').setInputFiles({name:'backup.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify({version:1,entries:[{id:'backup-wine',name,status:'tasted',photoIds,photoId:A}]}))});
+  await page.locator('#backupStatus').getByText(/Добавлено вин: 1/).waitFor();await page.locator('#closeBackup').click();
+  await openEdit(page,name);
+  assert.equal(await photoTiles(page).count(),0);
+  assert.equal(await page.locator('#chooseWinePhoto').isEnabled(),true);
+});
+
+test('ordered account gallery survives a failed local transaction and a partial upload', {timeout:45000}, async t=>{
+  const url=await startServer(t),browser=await launch();t.after(()=>browser.close());
+  const context=await browser.newContext({viewport:{width:390,height:844}}),{state,ready}=mockSupabase(context,url);await ready;
+  const page=await context.newPage();page.setDefaultTimeout(5000);
+  await page.goto(url);await page.waitForFunction(()=>navigator.serviceWorker.controller!==null);await signIn(page,A);
+  const name='Офлайн галерея';
+  state.outage=true;await page.locator('#add').click();await field(page,'name').fill(name);
+  await galleryInput(page).setInputFiles(['apple.png','icon-192.png','icon-512.png'].map(file=>resolve(root,file)));
+  await makePrimary(page,2);
+  await page.evaluate(()=>{
+    const put=IDBObjectStore.prototype.put;let attempts=0;
+    IDBObjectStore.prototype.put=function(...args){
+      if(this.name==='photos'&&++attempts===2){IDBObjectStore.prototype.put=put;throw new DOMException('Injected quota failure','QuotaExceededError');}
+      return put.apply(this,args);
+    };
+  });
+  await page.locator(form).getByRole('button',{name:'Сохранить'}).click();
+  await page.locator('#formError').getByText(/Не удалось сохранить карточку/).waitFor();
+  const disk=await page.evaluate(async owner=>{
+    const db=await new Promise((ok,fail)=>{const req=indexedDB.open('vinoteka-cloud-outbox');req.onsuccess=()=>ok(req.result);req.onerror=fail;});
+    const tx=db.transaction(['accounts','photos']);const account=tx.objectStore('accounts').get(owner),photos=tx.objectStore('photos').count();
+    return new Promise((ok,fail)=>{tx.oncomplete=()=>{db.close();ok([account.result.ops.length,photos.result]);};tx.onabort=fail;});
+  },A);
+  assert.deepEqual(disk,[0,0],'Failed staging of the second photo rolls back both the queue and the first blob');
+  await submit(page,name,'Retry local transaction');
+  await context.setOffline(true);await page.reload();
+  assert.deepEqual(await gallerySizes(page,name,3),[512,180,192]);
+  await openEdit(page,name);await removePhoto(page,1);await makePrimary(page,1);await submit(page,name,'Edit pending gallery offline');
+  assert.deepEqual(await gallerySizes(page,name,2),[192,512]);
+  state.outage=false;state.blockAdditionalPhotos=true;await context.setOffline(false);
+  await until(()=>state.blockedPhotos,'A later upload failed after one photo reached Storage');
+  assert.equal(state.photos.size,1);
+  assert.deepEqual(state.patchAttempts,[],'Do not send journal written against an incomplete gallery');
+  state.blockAdditionalPhotos=false;
+  await page.reload();
+  await until(()=>state.writes.length===1,'Refresh should retry and confirm one journal write');
+  const [entry]=state.rows.get(A).journal.entries;
+  assert.equal(entry.photoIds.length,2);assert.equal(entry.photoId,entry.photoIds[0]);
+  assert.deepEqual([...state.photos.keys()].sort(),entry.photoIds.map(id=>`${A}/${id}.jpg`).sort());
+  assert.deepEqual(state.patchAttempts,[A]);
+  const remoteContext=await browser.newContext();await mockSupabase(remoteContext,url,state).ready;
+  const remote=await remoteContext.newPage();remote.setDefaultTimeout(5000);await remote.goto(url);await signIn(remote,A);
+  assert.equal((await imageSize(remote,name))[0],192);
+  assert.deepEqual(await gallerySizes(remote,name,2),[192,512]);
+  await openEdit(remote,name);await removePhoto(remote,0);await removePhoto(remote,0);
+  await submit(remote,name,'Remove all synced photos');
+  await until(()=>state.writes.length===2,'Removal syncs without another upload');
+  const [withoutPhotos]=state.rows.get(A).journal.entries;
+  assert.deepEqual(withoutPhotos.photoIds,[]);assert.equal(withoutPhotos.photoId,'');
+  assert.equal(await remote.locator('#list .bottle').innerText(),'Нет фото');
+  assert.deepEqual(state.problems,[]);
+});
+
+if (process.env.VINOTEKA_PREVIOUS_ROOT) test('an open v17 PWA upgrades without deleting an existing local wine', {timeout: 30000}, async t=>{
   let current=process.env.VINOTEKA_PREVIOUS_ROOT;
   const url=await startServer(t,()=>current),browser=await launch();
   t.after(()=>browser.close());
@@ -233,7 +344,7 @@ if (process.env.VINOTEKA_PREVIOUS_ROOT) test('an open v16 PWA upgrades without d
   page.setDefaultTimeout(5000);
   await page.goto(url);
   await page.waitForFunction(()=>navigator.serviceWorker.controller!==null);
-  assert.match(await page.locator('footer').innerText(),/v16/);
+  assert.match(await page.locator('footer').innerText(),/v17/);
   await page.locator('#add').click();
   await fillCard(page,{name:'Вино до обновления'},'apple.png');
   await submit(page,'Вино до обновления','old local wine');
@@ -245,7 +356,7 @@ if (process.env.VINOTEKA_PREVIOUS_ROOT) test('an open v16 PWA upgrades without d
   });
   await context.setOffline(true);
   await page.reload();
-  assert.match(await page.locator('footer').innerText(),/v17/);
+  assert.match(await page.locator('footer').innerText(),/v18/);
   assert.deepEqual(await page.locator('nav [data-tab]').allTextContents(),['Мои вина','Рекомендации','Винодельни','Каталог']);
   await card(page,'Вино до обновления').waitFor();
   await imageSize(page,'Вино до обновления');
@@ -283,14 +394,15 @@ for (const mode of ['create', 'edit']) {
     page.on('pageerror', error => pageErrors.push(error));
     await page.goto(url);
     await page.waitForFunction(() => navigator.serviceWorker.controller !== null);
+    const previousId=mode==='edit'?'33333333-3333-4333-8333-333333333333':undefined;
+    if(previousId){
+      const photoId='44444444-4444-4444-8444-444444444444';
+      state.rows.set(A,{revision:1,journal:{version:1,entries:[{id:previousId,status:'tasted',name:'Исходная запись',photoId}],wineries:[],countries:[]}});
+      state.photos.set(`${A}/${photoId}.jpg`,await readFile(resolve(root,'apple.png')));
+    }
     await signIn(page, A);
-    let previousId;
     if (mode === 'edit') {
-      await page.locator('#add').click();
-      await fillCard(page, { name: 'Исходная запись' }, 'apple.png');
-      await submit(page, 'Исходная запись', 'online prerequisite');
-      await until(() => state.rows.get(A)?.journal.entries.length === 1, 'Online prerequisite must reach the server');
-      [{ id: previousId }] = state.rows.get(A).journal.entries;
+      assert.equal((await imageSize(page,'Исходная запись'))[0],180,'Legacy server photo is the primary photo');
       await openEdit(page, 'Исходная запись');
     } else {
       await page.locator('#add').click();
@@ -302,6 +414,7 @@ for (const mode of ['create', 'edit']) {
     const attemptCount = state.patchAttempts.length;
     const uploadCount = state.uploads.length;
     await fillCard(page, allFields, image);
+    if(mode==='edit')await makePrimary(page,1);
     state.outage = true;
     await submit(page, allFields.name, `Supabase aborted during offline ${mode}`);
     assert.equal(state.writes.length, writeCount, 'Cloud did not accept the offline journal save');
@@ -336,6 +449,7 @@ for (const mode of ['create', 'edit']) {
     if (previousId) assert.equal(saved.id, previousId, 'Edit must retain the original card ID');
     for (const [name, value] of Object.entries(allFields)) assert.equal(saved[name], value, `Synced field: ${name}`);
     assert.ok(state.photos.has(`${A}/${saved.photoId}.jpg`), 'Synced journal references an uploaded photo owned by A');
+    if(previousId)assert.equal(saved.photoIds[1],'44444444-4444-4444-8444-444444444444','Editing preserves the legacy account photo');
 
     // Another device without this browser profile must see the remote row and photo.
     const remoteContext = await browser.newContext();

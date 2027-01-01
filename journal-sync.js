@@ -23,13 +23,13 @@ async function showCloudJournal(row,owner=journalOwner()){
  try{state=await outbox.remember(owner,cleanRow);}catch(e){if(pendingWines.length)throw e;state={row:cleanRow,ops:[]};}
  if(journalOwner()===owner)displayJournal(state);
 }
-async function saveAccountWine(old,entry,photo){
+async function saveAccountWine(old,entry,photos){
  if(saving)throw Error('Дождись завершения сохранения.');
  const owner=journalOwner(),resolveConflict=syncConflicts.has(entry.id);
  if(resolveConflict&&!confirm('На другом устройстве есть другая версия. Отправить изменения с этого устройства вместо неё?'))return false;
  saving=true;
  try{
-  const state=await outbox.stage(owner,old,entry,photo,crypto.randomUUID(),resolveConflict);
+  const state=await outbox.stage(owner,old,entry,photos,crypto.randomUUID(),resolveConflict);
   if(journalOwner()!==owner)return false;
   syncConflicts.delete(entry.id);displayJournal(state);scheduleSync(0);return true;
  }catch(e){if(e.name==='VinotekaLocalConflict')throw e;throw Error('Не удалось сохранить карточку на устройстве. Не закрывай форму: проверь, есть ли свободное место.');}
@@ -56,11 +56,11 @@ function syncPending(){
    let result=mergeWine(row.journal,op);
    if(result.state==='conflict'){conflicts.add(op.next.id);continue;}
    if(result.state==='write'){
-    if(op.photo){
-     const blob=await outbox.photo(owner,op.next.photoId);
+    for(const id of pendingPhotoIds(op)){
+     const blob=await outbox.photo(owner,id);
      if(!blob)throw Error('Фото ещё не доступно в локальном хранилище.');
      if(journalOwner()!==owner)return false;
-     await cloud.writePhoto(session,op.next.photoId,blob,true);if(journalOwner()!==owner)return false;
+     await cloud.writePhoto(session,id,blob,true);if(journalOwner()!==owner)return false;
     }
     const journal=result.journal;
     journal.countries=countryCatalog(countryRecords(journal.entries,journal.wineries),[...journal.countries,...countries]);

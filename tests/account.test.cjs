@@ -37,9 +37,12 @@ test('a reload remembers email and reuses an accepted session without another OT
  assert.ok(!JSON.stringify([...storage]).includes('123456'));
 });
 test('import keeps cloud entries and copies only new local wines, retaining wish status and photo',async()=>{
- const ctx={vinotekaCloudConfig:{},createVinotekaCloud:()=>({})};
+ const ctx={vinotekaCloudConfig:{},createVinotekaCloud:()=>({}),winePhotoRefs:(entry,owner)=>entry.photoIds??(owner?[entry.photoId]:[entry.id])};
  runInNewContext(readFileSync(require.resolve('../account.js'),'utf8'),ctx);
  const copied=[];const old={id:'cloud',name:'Alma',winery:'Valley',year:'2021',status:'tasted'};
- const result=await ctx.planLocalImport([old],[{...old,id:'duplicate',name:' ALMA '},{id:'local',name:'Other',status:'wish'}],async id=>{copied.push(id);return 'photo-id';});
- assert.deepEqual(copied,['local']);assert.equal(result[0],old);assert.equal(result[1].status,'wish');assert.equal(result[1].photoId,'photo-id');
+ const gallery={id:'new',name:'Gallery',status:'tasted',photoIds:['three','one','two'],photoId:'three'};
+ const result=await ctx.planLocalImport([old],[{...old,id:'duplicate',name:' ALMA '},{id:'local',name:'Other',status:'wish'},gallery],async id=>{copied.push(id);return id==='one'?'':`remote-${id}`;});
+ assert.deepEqual(copied,['local','three','one','two']);assert.equal(result[0],old);assert.equal(result[1].status,'wish');assert.equal(result[1].photoId,'remote-local');
+ assert.equal(result[2].photoId,'remote-three');assert.deepEqual(Array.from(result[2].photoIds),['remote-three','remote-two']);
+ assert.deepEqual(gallery.photoIds,['three','one','two']);
 });
