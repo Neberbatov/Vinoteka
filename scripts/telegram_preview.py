@@ -78,6 +78,16 @@ class Drafts:
         current['manual_vintage'] = True
 
 
+def _web_source(source):
+    if len(source) > 500 or any(c.isspace() for c in source):
+        return False
+    try:
+        url = urlsplit(source)
+        return url.scheme == 'https' and bool(url.hostname) and url.username is None and url.password is None
+    except ValueError:
+        return False
+
+
 def render_draft(data, web=None):
     if not clean(data.get('name')):
         return 'Не удалось прочитать название вина. Пришли крупный снимок этикетки без бликов или фото контрэтикетки.'
@@ -109,14 +119,21 @@ def render_draft(data, web=None):
         for key in ('country','region','grape','style','abv','volume'):
             value = clean(web.fields.get(key))
             source = web.sources.get(key, '')
-            parsed = urlsplit(source)
-            if not clean(data.get(key)) and value and parsed.scheme == 'https' and parsed.hostname and not parsed.username and not any(c.isspace() for c in source) and len(source) <= 500:
+            if not clean(data.get(key)) and value and _web_source(source):
                 additions.append(f'{FIELDS[key].removesuffix(" на этикетке")}: {value}\n{source}')
         if additions:
             lines.extend(['', 'Из интернета · подтверждённые сведения', *additions])
+        producer = web.producer_description
+        has_description = bool(producer and web.producer_sources and all(map(_web_source, web.producer_sources)))
+        if has_description:
+            lines.extend(['', 'Описание производителя · урожай не подтверждён', producer, *web.producer_sources])
         if web.ambiguous:
             lines.append('Не удалось однозначно сверить вино с источниками. Уточни производителя, год или объём.')
-        elif not additions:
+        if web.producer_status == 'ambiguous':
+            lines.append('Не удалось однозначно сверить вино у производителя. Уточни название, линейку или объём.')
+        elif web.producer_status == 'unavailable':
+            lines.append('Сведения производителя сейчас недоступны.')
+        elif not additions and not has_description and not web.ambiguous:
             lines.append('Подтверждённых дополнений из интернета нет.')
     lines.append('Черновик не сохранён в дневник.')
     if not data.get('paired'):

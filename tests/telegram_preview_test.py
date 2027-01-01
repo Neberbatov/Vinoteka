@@ -76,6 +76,23 @@ class PreviewTests(unittest.TestCase):
         self.assertIn('Из интернета',text);self.assertIn(source,text)
         self.assertIn('Долина Дона',text);self.assertIn('Сорт винограда: Мерло',text);self.assertNotIn('Сира',text)
 
+    def test_producer_description_is_labeled_without_vintage_validation(self):
+        from scripts.wine_web import Enrichment
+        source = 'https://producer.example/wine/2022'
+        result = Enrichment(producer_description='Аромат красных ягод.', producer_sources=(source,),
+                            producer_status='matched')
+        text = render_draft({'name': 'Мерло', 'vintage': '2024', 'paired': True}, result)
+        self.assertIn('Год урожая: 2024', text)
+        self.assertIn('Описание производителя · урожай не подтверждён\nАромат красных ягод.', text)
+        self.assertIn(source, text)
+        self.assertNotIn('дополнений из интернета нет', text)
+
+    def test_manufacturer_lookup_unavailable_keeps_label(self):
+        from scripts.wine_web import Enrichment
+        text = render_draft({'name': 'Мерло', 'paired': True}, Enrichment(producer_status='unavailable'))
+        self.assertIn('Название: Мерло', text)
+        self.assertIn('Сведения производителя сейчас недоступны', text)
+
     def test_web_failure_keeps_label(self):
         def fail(_): raise TimeoutError()
         _, text=preview_photo(PHOTO,lambda _: True,lambda _: b'photo',lambda _: {'name':'Мерло'},enrich=fail)
