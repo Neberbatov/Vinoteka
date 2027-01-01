@@ -45,18 +45,21 @@ def main():
     if not dsn or not ca or not re.fullmatch(r'[0-9]+:[A-Za-z0-9_-]+', token):
         raise SystemExit('Missing dedicated pairing configuration')
     import psycopg
-    from telegram_preview import MAX_BYTES, Drafts, preview_photo, recognize_with_detail, render_draft
+    from telegram_preview import MAX_BYTES, recognize_pair, render_draft
+    from telegram_label_pair import LabelPair
     from telegram_vintage import VintagePrompts
+    from telegram_save import SaveDrafts
     from wine_web import enrich_wine
     opener = build_opener(NoRedirect())
     vision_key = os.environ.get('VINOTEKA_YANDEX_API_KEY')
     vision_folder = os.environ.get('VINOTEKA_YANDEX_FOLDER_ID')
     attempts = []
-    drafts = Drafts()
+    pairs = LabelPair()
     vintage = VintagePrompts()
+    saves = SaveDrafts()
 
     def lookup(label):
-        return enrich_wine(label, vision_key, vision_folder)
+        return enrich_wine(label, vision_key, vision_folder, trusted_sources={})
 
     def render_answer(label):
         try:
@@ -107,6 +110,36 @@ def main():
             raise ValueError('Photo too large')
         return data
 
+    def store(chat, request, card):
+        with psycopg.connect(dsn, sslmode='verify-full', sslrootcert=ca, connect_timeout=8) as db:
+            row=db.execute('select vinoteka_pairing.import_wine(%s::bigint,%s::uuid,%s::jsonb)', (chat,request,json.dumps(card))).fetchone()
+            return row[0] if row else None
+
+    def import_enabled():
+        try:
+            with psycopg.connect(dsn, sslmode='verify-full', sslrootcert=ca, connect_timeout=8) as db:
+                row=db.execute("select pg_catalog.has_function_privilege(current_user,pg_catalog.to_regprocedure('vinoteka_pairing.import_wine(bigint,uuid,jsonb)')::oid,'EXECUTE')").fetchone()
+                return bool(row and row[0])
+        except psycopg.Error:
+            return False
+
+    def send_draft(uid, label, text=None):
+        if import_enabled() and (button := saves.offer(uid,label)):
+            api('sendMessage',chat_id=uid,text=text or render_answer(label),reply_markup={'inline_keyboard':[[{'text':'Сохранить в Винотеку','callback_data':button}]]})
+        else:
+            send(uid,text or render_answer(label))
+
+    def handle_save(query):
+        sender=query.get('from',{}); chat=query.get('message',{}).get('chat',{}); uid=sender.get('id'); data=query.get('data')
+        if chat.get('type')!='private' or type(uid) is not int or uid<=0 or uid!=chat.get('id') or sender.get('is_bot') or not isinstance(data,str) or not re.fullmatch(r'save:[a-f0-9]{32}',data):
+            return
+        try:
+            state=saves.confirm(uid,data,store)
+            text={'added':'Добавлено в «Рекомендации».','moved':'Вино перенесено в «Мои вина».','already_saved':'Этот черновик уже сохранён.','already_tasted':'Это вино уже есть в «Моих винах».','ambiguous':'В дневнике есть похожая карточка. Проверь её в приложении.','unlinked':'Сначала привяжи Telegram.','invalid':'Проверь название, изготовителя и год.'}.get(state,'Черновик устарел. Пришли фотографии заново.')
+        except Exception:
+            text='Не удалось подтвердить сохранение. Попробуй нажать кнопку ещё раз.'
+        api('answerCallbackQuery',callback_query_id=query['id'],text=text,show_alert=True)
+
     try:
         if api('getMe')['username'].casefold() != BOT.casefold() or api('getWebhookInfo').get('url'):
             raise RuntimeError('Wrong bot or active webhook')
@@ -116,28 +149,35 @@ def main():
     ready = False
     while True:
         try:
-            updates = api('getUpdates', offset=offset, timeout=25 if ready else 0, allowed_updates=['message'])
+            updates = api('getUpdates', offset=offset, timeout=25 if ready else 0, allowed_updates=['message','callback_query'])
             if not ready:
                 print('Pairing worker ready', flush=True)
                 ready = True
             for update in updates:
+                if 'callback_query' in update:
+                    handle_save(update['callback_query']); offset=update['update_id']+1
+                    continue
                 message = update.get('message', {})
                 if vision_key and vision_folder and message.get('photo'):
-                    result = preview_photo(message, linked, download,
-                        lambda image: recognize_with_detail(image, vision_key, vision_folder, opener.open), permit, drafts,
-                        enrich=lookup)
+                    result = pairs.receive(message, linked, permit, download,
+                        lambda front, back: recognize_pair(front, back, vision_key, vision_folder, opener.open))
                     if result:
-                        sent = send(*result)
-                        if result[1].startswith('Черновик ·') or result[1].startswith('Не удалось прочитать название'):
-                            drafts.remember_reply(result[0], sent.get('message_id'))
-                        current = drafts.latest.get(result[0]) if result[1].startswith('Черновик ·') else None
-                        if prompt := vintage.offer(message, current[1] if current else {}):
-                            send(result[0], prompt)
+                        uid, notice, draft = result
+                        prompt = vintage.offer(message, draft or {})
+                        saves.clear(uid)
+                        if notice:
+                            send(uid,notice)
+                        else:
+                            send_draft(uid,draft)
+                        if prompt:
+                            send(uid, prompt)
                 else:
-                    if answer := vintage.answer(message, linked, render_answer, drafts.apply_manual_year):
-                        sent = send(*answer)
-                        if answer[1].startswith('Черновик ·'):
-                            drafts.remember_reply(answer[0], sent.get('message_id'))
+                    updated={}
+                    if answer := vintage.answer(message, linked, render_answer, lambda uid,label:updated.update(label)):
+                        if updated:
+                            send_draft(answer[0],updated,answer[1])
+                        else:
+                            send(*answer)
                     else:
                         handle_message(message, claim, send)
                 offset = update['update_id'] + 1

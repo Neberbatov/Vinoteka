@@ -33,6 +33,13 @@ class DraftTests(unittest.TestCase):
 PHOTO = {'chat': {'id': 42, 'type': 'private'}, 'from': {'id': 42}, 'photo': [{'file_id': 'small', 'width': 100, 'height': 100}, {'file_id': 'large', 'width': 700, 'height': 700}]}
 
 class PreviewTests(unittest.TestCase):
+    def test_tamagne_draft_hides_model_commentary_and_duplicate_style(self):
+        from scripts.wine_web import Enrichment
+        text=render_draft({'name':'Chateau Tamagne Zweigelt','vintage':'2024','style':'КРАСНОЕ СУХОЕ','inferred_style':'Красное сухое','notes':'Only front label visible. No specific geographic origin or appellation printed.'}, Enrichment())
+        self.assertNotIn('Only front label visible',text)
+        self.assertNotIn('Предположение о типе',text)
+        self.assertIn('Подтверждённых дополнений из интернета нет.',text)
+
     def test_web_fields_are_separate_and_do_not_override_label(self):
         from scripts.wine_web import Enrichment
         source='https://producer.example/wine/2022'
