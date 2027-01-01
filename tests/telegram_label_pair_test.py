@@ -27,6 +27,35 @@ class LabelPairTests(unittest.TestCase):
         result=flow.receive(photo(1,'back'),*args)
         self.assertEqual(calls,[(b'front',b'back')]);self.assertEqual(result[2]['line'],'Par La Mer')
 
+    def test_album_starts_its_own_pair_instead_of_using_pending_standalone(self):
+        calls = []
+        flow = LabelPair()
+        draft = {'name': 'Zweigelt'}
+        def download(fid):
+            calls.append(fid)
+            return fid.encode()
+        def recognize(front, back):
+            calls.append((front, back))
+            return draft
+        args = (lambda _: True, lambda _: True, download, recognize)
+        flow.receive(photo(1, 'abandoned-front'), *args)
+        front = {**photo(1, 'album-front'), 'media_group_id': 'album-1'}
+        back = {**photo(1, 'album-back'), 'media_group_id': 'album-1'}
+        self.assertIn('обратной стороны', flow.receive(front, *args)[1])
+        self.assertEqual(calls, [])
+        self.assertEqual(flow.receive(back, *args), (1, None, draft))
+        self.assertEqual(calls, ['album-front', 'album-back', (b'album-front', b'album-back')])
+
+    def test_distinct_albums_never_make_one_pair(self):
+        def unexpected(*_):
+            self.fail('unrelated albums reached recognition')
+        flow = LabelPair()
+        args = (lambda _: True, lambda _: True, unexpected, unexpected)
+        flow.receive({**photo(1, 'first'), 'media_group_id': 'album-1'}, *args)
+        new = flow.receive({**photo(1, 'second'), 'media_group_id': 'album-2'}, *args)
+        self.assertIn('обратной стороны', new[1])
+        self.assertIsNone(new[2])
+
     def test_unlinked_expired_and_duplicate(self):
         now=[0]; flow=LabelPair(clock=lambda: now[0])
         args=(lambda uid:uid==1,lambda _:True,lambda _:self.fail('downloaded'),lambda *_:self.fail('recognized'))

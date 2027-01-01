@@ -32,11 +32,13 @@ class LabelPair:
             image = max(images, key=lambda p:p.get('width',0)*p.get('height',0))
             fid = image['file_id']
             identity = image.get('file_unique_id') or fid
+            group = message.get('media_group_id')
             previous = self.pending.get(uid)
-            if not previous:
-                if len(self.pending) >= 500:
+            # Items from an explicit album must not consume a photo from another upload.
+            if not previous or previous[3] != group:
+                if previous is None and len(self.pending) >= 500:
                     return uid, 'Слишком много запросов. Попробуй позже.', None
-                self.pending[uid] = (now+900,fid,identity)
+                self.pending[uid] = (now+900,fid,identity,group)
                 return uid, ASK, None
             if previous[2] == identity:
                 return uid, ASK, None

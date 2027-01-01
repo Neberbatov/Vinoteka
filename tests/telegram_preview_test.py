@@ -33,6 +33,34 @@ class DraftTests(unittest.TestCase):
 PHOTO = {'chat': {'id': 42, 'type': 'private'}, 'from': {'id': 42}, 'photo': [{'file_id': 'small', 'width': 100, 'height': 100}, {'file_id': 'large', 'width': 700, 'height': 700}]}
 
 class PreviewTests(unittest.TestCase):
+    def test_pair_without_a_readable_name_does_not_confirm_identity(self):
+        with patch.object(preview, 'recognize_yandex', return_value={'match': 'yes', 'name': None}), \
+             patch.object(preview, 'lower_detail', return_value=None):
+            with self.assertRaises(LabelConflict):
+                preview.recognize_pair(b'front', b'back', 'key', 'folder', None)
+
+    def test_bad_vintage_does_not_prevent_joint_detail_from_reading_harvest_year(self):
+        initial = {'match': 'yes', 'name': 'Merlot', 'line': 'Classic', 'producer': 'Winery',
+                   'region': 'Долина Дона', 'vintage': 'розлив 2023'}
+        detail = {**initial, 'vintage': '2022'}
+        with patch.object(preview, 'recognize_yandex', side_effect=[initial, detail]), \
+             patch.object(preview, 'lower_detail', return_value=b'zoom'):
+            self.assertEqual(preview.recognize_pair(b'front', b'back', 'key', 'folder', None)['vintage'], '2022')
+
+    def test_unidentified_joint_zoom_does_not_supply_missing_fields(self):
+        initial = {'match': 'yes', 'name': 'Merlot', 'vintage': None}
+        detail = {'match': 'yes', 'name': None, 'vintage': '2022'}
+        with patch.object(preview, 'recognize_yandex', side_effect=[initial, detail]), \
+             patch.object(preview, 'lower_detail', return_value=b'zoom'):
+            self.assertIsNone(preview.recognize_pair(b'front', b'back', 'key', 'folder', None)['vintage'])
+
+    def test_operator_entered_vintage_is_outside_label_section(self):
+        text = render_draft({'name': 'Merlot', 'vintage': '2022', 'manual_vintage': True, 'paired': True})
+        label, manual = text.split('Указано вами')
+        self.assertNotIn('Год урожая:', label)
+        self.assertIn('Год урожая: 2022', manual)
+        self.assertNotIn('Не указан или не читается', text)
+
     def test_tamagne_draft_hides_model_commentary_and_duplicate_style(self):
         from scripts.wine_web import Enrichment
         text=render_draft({'name':'Chateau Tamagne Zweigelt','vintage':'2024','style':'КРАСНОЕ СУХОЕ','inferred_style':'Красное сухое','notes':'Only front label visible. No specific geographic origin or appellation printed.'}, Enrichment())
