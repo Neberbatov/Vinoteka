@@ -19,7 +19,7 @@ const emails = { [A]: 'first@example.test', [B]: 'second@example.test' };
 const form = '#wineForm';
 const allFields = {
   name: 'Офлайн Резерв', status: 'tasted', country: 'Италия', year: '2021',
-  style: 'Красное', region: 'Пьемонт', grape: 'Неббиоло', winery: 'Тестовая винодельня',
+  style: 'Красное', region: 'Пьемонт', grape: 'Неббиоло', brand: 'Учебный бренд', winery: 'Тестовая винодельня',
   wineType: 'Сухое', price: '1540.50', rating10: '8', date: '2026-03-19',
   notes: 'Вишня и чай', buyAt: 'https://example.test/shop', guide: 'Тестовый гид',
   score: '93', source: 'https://example.test/guide', guideNotes: 'Дать подышать',
@@ -109,10 +109,18 @@ function mockSupabase(context, localURL, state = {
         assert.ok(path.endsWith('_unlink'));state.links.delete(owner);
         return route.fulfill({status:204});
       }
-      if (path === '/rest/v1/vinoteka_catalog_wines') return send([
-        {id:'public-1',name:'Открытое красное',winery:'Тестовая винодельня',country:'Италия',style:'Красное',wine_type:'Сухое'},
-        {id:'public-2',name:'Открытое белое',winery:'Тестовая винодельня',country:'Франция',style:'Белое',wine_type:'Сухое'},
-      ]);
+      if (path === '/rest/v1/vinoteka_catalog_wines') {
+        if(method==='POST'){
+          (state.submissions??=[]).push(req.postDataJSON());
+          return send([{id:'pending-1'}],201);
+        }
+        assert.equal(method,'GET');
+        assert.ok(url.searchParams.get('select').split(',').includes('brand'));
+        return send([
+          {id:'public-1',name:'Открытое красное',brand:'Марка каталога',winery:'Тестовая винодельня',country:'Италия',style:'Красное',wine_type:'Сухое'},
+          {id:'public-2',name:'Открытое белое',winery:'Тестовая винодельня',country:'Франция',style:'Белое',wine_type:'Сухое'},
+        ]);
+      }
       if (path.startsWith('/storage/v1/object/')) {
         const filename = path.match(new RegExp(`/vinoteka-photos/${owner}/([0-9a-f-]+\\.jpg)$`, 'i'))?.[1];
         assert.ok(filename, `Cross-account or invalid Storage path: ${path}`);
@@ -241,6 +249,44 @@ async function gallerySizes(page,name,count) {
   await page.locator('#closeDetail').click();
   return sizes;
 }
+
+test('brand stands out without replacing the legacy manufacturer, including after reload', {timeout:30000}, async t=>{
+  const url=await startServer(t),browser=await launch();t.after(()=>browser.close());
+  const page=await browser.newPage({viewport:{width:390,height:844},serviceWorkers:'block'});page.setDefaultTimeout(5000);
+  const name='Цвайгельт',winery='ООО «Кубань-Вино»',brand='CHATEAU TAMAGNE';
+  await page.goto(url);
+  await page.evaluate(({name,winery})=>localStorage.setItem('vinoteka-2027-v1',JSON.stringify({version:1,entries:[{id:'legacy',name,status:'tasted',winery,tastedAt:'2026-03-19T13:14:15Z'}]})),{name,winery});
+  await page.reload();await openEdit(page,name);
+  assert.equal(await page.locator('#wineForm').getByLabel('Бренд',{exact:true}).inputValue(),'');
+  assert.equal(await page.locator('#wineForm').getByLabel('Производитель',{exact:true}).inputValue(),winery);
+  await field(page,'brand').fill(brand);await submit(page,name,'Set brand only');
+  await page.reload();
+  const assertIdentity=async panel=>{
+    const prominent=panel.getByText(brand,{exact:true}),maker=panel.getByText(winery,{exact:true});
+    const font=locator=>locator.evaluate(el=>Number.parseFloat(getComputedStyle(el).fontSize));
+    assert.ok(await font(prominent)>await font(maker));
+  };
+  await assertIdentity(page.locator('#list'));await card(page,name).click();await assertIdentity(page.locator('#detailBody'));
+  await page.locator('#editDetail').click();
+  await field(page,'winery').fill('');await submit(page,name,'Clear manufacturer only');
+  await page.reload();await assertFormValues(page,{name,brand,winery:''});
+});
+
+test('a queued edit saved without a brand still replays on the new client', {timeout:30000}, async t=>{
+  const url=await startServer(t),browser=await launch();t.after(()=>browser.close());
+  const context=await browser.newContext({serviceWorkers:'block'}),{state,ready}=mockSupabase(context,url);await ready;
+  const legacy={id:'legacy',name:'Старая карточка',status:'tasted',winery:'Кубань'};
+  state.rows.set(A,{revision:1,journal:{version:1,entries:[legacy],wineries:[],countries:[]}});
+  const page=await context.newPage();page.setDefaultTimeout(5000);await page.goto(url);await signIn(page,A);
+  await page.evaluate(async ({owner,legacy})=>{
+    const base=clean(legacy);delete base.brand;
+    await outbox.stage(owner,base,{...base,notes:'Правка из старой очереди'},new Map(),'pre-brand-operation');
+  },{owner:A,legacy});
+  await page.reload();
+  await until(()=>state.writes.length===1,'The old edit syncs without conflicting with the same server base');
+  const [wine]=state.rows.get(A).journal.entries;
+  assert.equal(wine.winery,legacy.winery);assert.equal(wine.notes,'Правка из старой очереди');assert.ok(!Object.hasOwn(wine,'brand'));
+});
 
 test('local legacy photo remains primary, with up to three editable photos', {timeout:30000}, async t=>{
   const url=await startServer(t),browser=await launch();t.after(()=>browser.close());
@@ -476,11 +522,24 @@ for (const mode of ['create', 'edit']) {
     await remote.goto(url);
     await signIn(remote, A);
     assert.deepEqual(await imageSize(remote, allFields.name), size, 'Remote device receives the correct image');
+    await assertFormValues(remote,allFields);
     await remote.locator('nav [data-tab=catalog]').click();
     await remote.locator('#sharedList').getByRole('heading',{name:/Открытое белое/}).waitFor();
-    await remote.locator('#sharedFilters [name=query]').fill('красное');
+    await remote.locator('#sharedFilters [name=query]').fill('марка каталога');
     await remote.locator('#sharedList').getByRole('heading',{name:/Открытое белое/}).waitFor({state:'hidden'});
     await remote.locator('#sharedList').getByRole('heading',{name:/Открытое красное/}).waitFor();
+    await remote.locator('#sharedList').getByText('Марка каталога',{exact:true}).waitFor();
+    if(mode==='create'){
+      await remote.getByRole('button',{name:'Предложить вино в каталог'}).click();
+      await remote.locator('#shareWineChoice').selectOption(saved.id);
+      await remote.locator('#sendSharedWine').click();
+      await remote.locator('#shareWineDialog').waitFor({state:'hidden'});
+      assert.deepEqual(state.submissions,[{
+        publication_state:'pending',name:allFields.name,brand:allFields.brand,winery:allFields.winery,country:allFields.country,
+        region:allFields.region,vintage:allFields.year,style:allFields.style,wine_type:allFields.wineType,grape:allFields.grape,
+        guide:allFields.guide,guide_score:Number(allFields.score),guide_source:allFields.source,
+      }]);
+    }
 
     // Reopen in the same profile as B: do not expose A's cached journal or image.
     await page.locator('#account').click();

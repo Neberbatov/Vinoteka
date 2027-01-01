@@ -23,13 +23,13 @@
   const query=norm(f.query);
   return entries.filter(e=>{
    if(section!=='search'&&e.status!==section)return false;
-   if(!['name','winery','region'].every(k=>norm(e[k]).includes(norm(f[k]))))return false;
+   if(!['name','brand','winery','region'].every(k=>norm(e[k]).includes(norm(f[k]))))return false;
    if(!['style','wineType'].every(k=>!norm(f[k])||norm(e[k])===norm(f[k])))return false;
    if(f.country&&norm(countryName(e.country))!==norm(countryName(f.country)))return false;
    const rating=personalRating(e);
    if(norm(f.rating)&&(!rating||Number(rating)!==Number(f.rating)))return false;
    if(norm(f.maxPrice)&&(!e.price||Number(e.price)>Number(f.maxPrice)))return false;
-   return !query||['name','winery','country','region','style','wineType','grape','year','notes','guide','guideNotes'].some(k=>norm(e[k]).includes(query));
+   return !query||['name','brand','winery','country','region','style','wineType','grape','year','notes','guide','guideNotes'].some(k=>norm(e[k]).includes(query));
   }).sort((a,b)=>collator.compare(a.name,b.name));
  }
  const api={selectWines,personalRating,countryName,countryFlag,countryCatalog,changeTasted};if(typeof module!=='undefined'&&module.exports)module.exports=api;else Object.assign(globalThis,api);

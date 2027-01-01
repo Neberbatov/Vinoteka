@@ -5,10 +5,10 @@
  const cleanText=(v,max)=>String(v??'').trim().slice(0,max);
  function catalogSubmission(e){
   const score=e.score===''||e.score==null?null:Number(e.score);
-  return {publication_state:'pending',name:cleanText(e.name,160),winery:cleanText(e.winery,120),country:cleanText(e.country,80),region:cleanText(e.region,120),vintage:/^\d{4}$/.test(e.year)?e.year:'',style:cleanText(e.style,16),wine_type:cleanText(e.wineType,80),grape:cleanText(e.grape,120),guide:cleanText(e.guide,120),guide_score:Number.isInteger(score)&&score>=0&&score<=100?score:null,guide_source:/^https?:\/\//i.test(e.source??'')?cleanText(e.source,600):''};
+  return {publication_state:'pending',name:cleanText(e.name,160),brand:cleanText(e.brand,120),winery:cleanText(e.winery,120),country:cleanText(e.country,80),region:cleanText(e.region,120),vintage:/^\d{4}$/.test(e.year)?e.year:'',style:cleanText(e.style,16),wine_type:cleanText(e.wineType,80),grape:cleanText(e.grape,120),guide:cleanText(e.guide,120),guide_score:Number.isInteger(score)&&score>=0&&score<=100?score:null,guide_source:/^https?:\/\//i.test(e.source??'')?cleanText(e.source,600):''};
  }
  function searchSharedWines(rows,f){return rows.filter(w=>{
-  const hay=norm([w.name,w.winery,country(w.country),w.region,w.vintage,w.style,w.wine_type,w.grape].join(' '));
+  const hay=norm([w.name,w.brand,w.winery,country(w.country),w.region,w.vintage,w.style,w.wine_type,w.grape].join(' '));
   return norm(f.query).split(/\s+/).every(word=>hay.includes(word))&&(!f.country||norm(country(w.country))===norm(f.country))&&(!f.style||norm(w.style)===norm(f.style))&&(!f.type||norm(w.wine_type)===norm(f.type))&&(!f.minScore||(w.guide_score!=null&&w.guide_score>=Number(f.minScore)));
  });}
  if(typeof module!=='undefined'&&module.exports){module.exports={catalogSubmission,searchSharedWines};return;}
@@ -31,7 +31,7 @@
   const result=searchSharedWines(rows,Object.fromEntries(new FormData(filters)));
   if(!result.length){list.append(node('p',rows.length?'Ничего не найдено.':'Пока нет опубликованных вин.','empty'));return;}
   for(const w of result){
-   const card=node('article','','entry'),content=node('div','','details');const heading=node('h2',w.name);if(w.country)heading.append(countryFlagButton(country(w.country)));content.append(heading,node('p',[w.winery,w.region,w.vintage,w.style,w.wine_type,w.grape].filter(Boolean).join(' · '),'meta'));
+   const card=node('article','','entry'),content=node('div','','details');const heading=node('h2',w.name);if(w.country)heading.append(countryFlagButton(country(w.country)));content.append(heading);if(w.brand)content.append(node('p',w.brand,'wine-brand'));if(w.winery)content.append(node('p',`Производитель: ${w.winery}`,'meta'));content.append(node('p',[w.region,w.vintage,w.style,w.wine_type,w.grape].filter(Boolean).join(' · '),'meta'));
    if(w.guide_score!==null&&w.guide_score!==undefined)content.append(node('p',`Оценка гида: ${w.guide_score}/100${w.guide?' · '+w.guide:''}`,'meta'));
    if(/^https?:\/\//i.test(w.guide_source??'')){const a=node('a','Источник');a.href=w.guide_source;a.target='_blank';a.rel='noopener noreferrer';content.append(a);}
    const existing=entries.find(e=>e.catalogId===w.id||[e.name,e.winery,e.country,e.region,e.year].map(norm).join('\u0000')===[w.name,w.winery,country(w.country),w.region,w.vintage].map(norm).join('\u0000')),button=node('button',existing?(existing.status==='tasted'?'В моих винах':'В рекомендациях'):'В рекомендации','quiet');button.type='button';button.disabled=!!existing;
@@ -41,7 +41,7 @@
  }
  function openSubmit(){
   if(!cloudSession){$('account').click();return;}
-  const picker=$('shareWineChoice');picker.replaceChildren(new Option('Выбери вино',''));for(const e of entries)picker.add(new Option([e.name,e.year,e.winery].filter(Boolean).join(' · '),e.id));
+  const picker=$('shareWineChoice');picker.replaceChildren(new Option('Выбери вино',''));for(const e of entries)picker.add(new Option([e.name,e.brand,e.year,e.winery].filter(Boolean).join(' · '),e.id));
   text($('shareWineStatus'),entries.length?'':'Сначала добавь вино в личный дневник.');$('sendSharedWine').disabled=!entries.length;$('shareWineDialog').showModal();
  }
  function init(){
