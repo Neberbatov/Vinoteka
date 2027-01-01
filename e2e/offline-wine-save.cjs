@@ -143,6 +143,7 @@ function mockSupabase(context, localURL, state = {
       if (method === 'GET') return send(previous ? [previous] : []);
       assert.equal(method, 'PATCH');
       state.patchAttempts.push(owner);
+      if(state.rejectJournalWrite)return send({code:'42501',message:'private server details'},403);
       const row = req.postDataJSON();
       if (url.searchParams.get('revision') !== `eq.${previous?.revision}`) return send([]);
       assert.equal(row.revision, previous.revision + 1);
@@ -185,7 +186,7 @@ async function fillCard(page, values, image) {
     if (['country', 'status', 'style'].includes(name)) await field(page, name).selectOption(value);
     else await field(page, name).fill(value);
   }
-  await page.locator('#winePhoto').setInputFiles(resolve(root, image));
+  if(image)await page.locator('#winePhoto').setInputFiles(resolve(root, image));
   assert.equal(await page.locator(form).evaluate(el => el.checkValidity()), true, 'Test fixture should be valid');
 }
 
@@ -336,7 +337,23 @@ test('ordered account gallery survives a failed local transaction and a partial 
   assert.deepEqual(state.problems,[]);
 });
 
-if (process.env.VINOTEKA_PREVIOUS_ROOT) test('an open v17 PWA upgrades without deleting an existing local wine', {timeout: 30000}, async t=>{
+test('manual sync reports a rejected write without losing the recommendation', {timeout:30000},async t=>{
+  const url=await startServer(t),browser=await launch();t.after(()=>browser.close());
+  const context=await browser.newContext(),page=await context.newPage();page.setDefaultTimeout(5000);
+  const {state,ready}=mockSupabase(context,url);await ready;await page.goto(url);await signIn(page,A);
+  state.rejectJournalWrite=true;
+  const name='Запись осталась на устройстве';await page.locator('#add').click();
+  await fillCard(page,{name,status:'wish'});await submit(page,name,'save locally');
+  await page.locator('#account').click();await page.locator('#syncJournal').click();
+  await page.locator('#accountStatus').getByText(/Запись дневника: HTTP 403 \/ 42501/).waitFor();
+  assert.doesNotMatch(await page.locator('#accountStatus').innerText(),/private server details/);
+  assert.equal(state.writes.length,0);
+  state.rejectJournalWrite=false;await page.locator('#syncJournal').click();
+  await page.locator('#accountStatus').getByText('Дневник синхронизирован.').waitFor();
+  assert.ok(state.rows.get(A).journal.entries.some(entry=>entry.name===name));
+});
+
+if (process.env.VINOTEKA_PREVIOUS_ROOT) test('an open v18 PWA upgrades without deleting an existing local wine', {timeout: 30000}, async t=>{
   let current=process.env.VINOTEKA_PREVIOUS_ROOT;
   const url=await startServer(t,()=>current),browser=await launch();
   t.after(()=>browser.close());
@@ -344,7 +361,7 @@ if (process.env.VINOTEKA_PREVIOUS_ROOT) test('an open v17 PWA upgrades without d
   page.setDefaultTimeout(5000);
   await page.goto(url);
   await page.waitForFunction(()=>navigator.serviceWorker.controller!==null);
-  assert.match(await page.locator('footer').innerText(),/v17/);
+  assert.match(await page.locator('footer').innerText(),/v18/);
   await page.locator('#add').click();
   await fillCard(page,{name:'Вино до обновления'},'apple.png');
   await submit(page,'Вино до обновления','old local wine');
@@ -356,7 +373,7 @@ if (process.env.VINOTEKA_PREVIOUS_ROOT) test('an open v17 PWA upgrades without d
   });
   await context.setOffline(true);
   await page.reload();
-  assert.match(await page.locator('footer').innerText(),/v18/);
+  assert.match(await page.locator('footer').innerText(),/v19/);
   assert.deepEqual(await page.locator('nav [data-tab]').allTextContents(),['Мои вина','Рекомендации','Винодельни','Каталог']);
   await card(page,'Вино до обновления').waitFor();
   await imageSize(page,'Вино до обновления');

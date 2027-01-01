@@ -22,7 +22,7 @@ async function activeSession(){
  const current=cloudSession;if(!current)throw Error('Сначала войди в аккаунт.');
  if(!current.expires_at||current.expires_at>Date.now()/1000+60)return current;
  refreshing??=renewSession(current).finally(()=>{refreshing=null;});
- let renewed;try{renewed=await refreshing;}catch{throw Error('Не удалось продлить вход. Проверь интернет или войди заново.');}
+ let renewed;try{renewed=await refreshing;}catch(cause){throw Error('Не удалось продлить вход. Проверь интернет или войди заново.',{cause});}
  if(cloudSession!==current&&cloudSession!==renewed||renewed?.user?.id!==current.user.id)throw Error('Сессия изменилась. Войди заново.');
  cloudSession=renewed;return renewed;
 }
@@ -82,7 +82,7 @@ function initAccount(){
   const session=pendingSession;message('Код принят. Открываем дневник…');
   try{const row=await cloud.readJournal(session)??await cloud.createJournal(session);await openJournal(session,row,true);}catch(e){if(e.status===401){pendingSession=null;writeAccountKey(sessionKey,null);state();throw Error('Вход истёк. Запроси свежий код.');}throw Error(accountIssue(e,'Код принят, но дневник не открылся. Новый код не нужен','journal-format'));}
  },e=>e.message);};
- $('syncJournal').onclick=()=>void perform(async()=>{if(saving)throw Error('Дождись завершения сохранения.');if(pendingWines.length){await syncPending();importOffer();message(pendingWines.length?'Изменения сохранены на устройстве. Проверь статус синхронизации.':'Дневник синхронизирован.');return;}const session=await activeSession();await showCloudJournal(await cloud.readJournal(session),session.user.id);render();importOffer();message('Дневник обновлён.');},e=>e.message||'Не удалось обновить дневник.');
+ $('syncJournal').onclick=()=>void perform(async()=>{if(saving)throw Error('Дождись завершения сохранения.');if(pendingWines.length){await syncPending();importOffer();const detail=syncFailure||(syncConflicts.size?'Есть конфликт с другим устройством. Открой карточку, чтобы выбрать свою версию.':'Карточка ещё ждёт отправки.');message(pendingWines.length?`Изменения сохранены на устройстве. ${detail}`:'Дневник синхронизирован.');return;}const session=await activeSession();await showCloudJournal(await cloud.readJournal(session),session.user.id);render();importOffer();message('Дневник обновлён.');},e=>e.message||'Не удалось обновить дневник.');
  importButton.onclick=()=>void perform(async()=>{
   if(!cloudSession||saving)throw Error('Дождись завершения сохранения.');
   if(pendingWines.length)throw Error('Сначала дождись синхронизации карточек.');
