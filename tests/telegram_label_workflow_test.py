@@ -128,7 +128,7 @@ class LabelWorkflowTests(unittest.TestCase):
             return io.BytesIO(json.dumps(data).encode())
 
         modules = {name: importlib.import_module(f'scripts.{name}') for name in (
-            'telegram_preview', 'telegram_label_pair', 'telegram_vintage', 'telegram_save', 'wine_web')}
+            'telegram_preview', 'telegram_label_pair', 'telegram_vintage', 'telegram_save', 'wine_web', 'grape_dictionary')}
         db_module = ModuleType('psycopg')
         setattr(db_module, 'connect', lambda *_args, **_kwargs: nullcontext(SimpleNamespace(execute=execute)))
         modules['psycopg'] = db_module

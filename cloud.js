@@ -36,6 +36,10 @@
   const journalPath=(session,extra={})=>`/rest/v1/vinoteka_journals?${new URLSearchParams({select:'revision,journal',owner_id:`eq.${session.user.id}`,...extra})}`;
   function verifyCode(email,token){return request('/auth/v1/verify',{method:'POST',body:{email,token,type:'email'}});}
   return Object.freeze({
+   async grapeSuggestions(prefix){
+    const rows=await request('/rest/v1/rpc/vinoteka_grape_prefix',{method:'POST',body:{prefix}});
+    return Array.isArray(rows)?rows.map(row=>row?.name):[];
+   },
    readPhoto:(session,id)=>photo(session,id),writePhoto:(session,id,blob,upsert)=>photo(session,id,blob,upsert),
    sendCode:email=>request('/auth/v1/otp',{method:'POST',body:{email,create_user:false}}),verifyCode,
    refresh:refresh_token=>request('/auth/v1/token?grant_type=refresh_token',{method:'POST',body:{refresh_token}}),

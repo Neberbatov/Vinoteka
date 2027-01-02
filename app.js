@@ -267,4 +267,11 @@ for(const b of document.querySelectorAll('[data-tab]'))b.onclick=()=>{tab=b.data
 $('export').onclick=()=>{const link=node('a',''),wines=entries.map(({photoId,photoIds,...entry})=>entry);const url=URL.createObjectURL(new Blob([JSON.stringify({version:1,entries:wines,wineries,countries},null,2)],{type:'application/json'}));link.href=url;link.download='vinoteka-backup.json';link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);};
 function uniqueIncoming(incoming,existing){const ids=new Set(existing.map(e=>e.id));return incoming.filter(e=>!ids.has(e.id)&&ids.add(e.id));}
 $('importFile').onchange=async event=>{const file=event.target.files[0];if(!file)return;try{if(file.size>8_000_000)throw Error('Файл больше 8 МБ');const raw=JSON.parse(await file.text());const fresh=uniqueIncoming(decode(raw,true),entries),newWineries=uniqueIncoming(decodeWineries(raw),wineries),known=decodeCountries(raw);if(fresh.length||newWineries.length||known.length)await save([...fresh,...entries],[...newWineries,...wineries],[...countries,...known]);render();text($('backupStatus'),`Добавлено вин: ${fresh.length}. Виноделен: ${newWineries.length}.`);}catch(e){text($('backupStatus'),`Не удалось импортировать файл. ${e.message}`);}finally{event.target.value='';}};
-document.addEventListener('DOMContentLoaded',()=>{load();initCatalog();initSharedCatalog();initAccount();render();});if('serviceWorker' in navigator&&window.isSecureContext)navigator.serviceWorker.register('./sw.js',{updateViaCache:'none'}).catch(()=>say('Офлайн-режим недоступен.'));
+function initGrapeSuggestions(){
+ for(const field of document.querySelectorAll('[data-grape-suggestions]')){
+  const input=field.querySelector('input'),dialog=input.closest('dialog');
+  const clear=mountGrapeSuggestions(input,field.querySelector('.grape-options'),prefix=>cloud.grapeSuggestions(prefix),()=>dialog.open&&!input.closest('[hidden]'));
+  dialog.addEventListener('close',clear);
+ }
+}
+document.addEventListener('DOMContentLoaded',()=>{load();initCatalog();initSharedCatalog();initAccount();initGrapeSuggestions();render();});if('serviceWorker' in navigator&&window.isSecureContext)navigator.serviceWorker.register('./sw.js',{updateViaCache:'none'}).catch(()=>say('Офлайн-режим недоступен.'));

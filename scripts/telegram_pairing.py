@@ -62,12 +62,14 @@ def main():
     from telegram_label_pair import ASK, SKIP, LabelPair
     from telegram_vintage import VintagePrompts, private_id
     from telegram_save import SaveDrafts, text_draft
+    from grape_dictionary import database_lookup
     from wine_web import enrich_wine
     opener = build_opener(NoRedirect())
     vision_key = os.environ.get('VINOTEKA_YANDEX_API_KEY')
     vision_folder = os.environ.get('VINOTEKA_YANDEX_FOLDER_ID')
     attempts = []
-    pairs = LabelPair()
+    pairs = LabelPair(grape_lookup=database_lookup(lambda: psycopg.connect(
+        dsn, sslmode='verify-full', sslrootcert=ca, connect_timeout=3)))
     vintage = VintagePrompts()
     saves = SaveDrafts()
     brand_prompts = {}

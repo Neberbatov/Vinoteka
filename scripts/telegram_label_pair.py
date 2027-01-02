@@ -2,9 +2,11 @@
 import time
 
 if __package__:
+    from .grape_dictionary import normalize_grape_field
     from .telegram_vintage import private_id
     from .telegram_preview import LabelConflict
 else:
+    from grape_dictionary import normalize_grape_field
     from telegram_vintage import private_id
     from telegram_preview import LabelConflict
 
@@ -13,8 +15,9 @@ SKIP = 'no_back:'
 
 
 class LabelPair:
-    def __init__(self, clock=time.monotonic):
+    def __init__(self, clock=time.monotonic, *, grape_lookup=None):
         self.clock = clock
+        self.grape_lookup = grape_lookup
         self.pending = {}
 
     def skip_button(self, uid):
@@ -34,7 +37,7 @@ class LabelPair:
                 return 'Слишком много запросов. Попробуй позже.', None
             acknowledge()
             _, file_id, _, group, mid = self.pending[uid]
-            draft = recognize(download(file_id))
+            draft = normalize_grape_field(recognize(download(file_id)), self.grape_lookup)
             if not draft.get('name'):
                 return 'Не удалось прочитать название по этому фото. Пришли более чёткий снимок этикетки.', None
             self.pending.pop(uid, None)
@@ -72,7 +75,7 @@ class LabelPair:
                 return uid, 'Слишком много запросов. Попробуй позже.', None
             draft = recognize(download(previous[1]), download(fid))
             self.pending.pop(uid, None)
-            return uid, None, draft
+            return uid, None, normalize_grape_field(draft, self.grape_lookup)
         except LabelConflict:
             self.pending.pop(uid, None)
             return uid, 'Не удалось подтвердить, что это одно вино. Пришли заново сначала лицевую, затем обратную сторону одной бутылки.', None

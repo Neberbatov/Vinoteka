@@ -95,6 +95,12 @@ function mockSupabase(context, localURL, state = {
         state.refreshes.push(id);
         return send(session(id));
       }
+      if (path === '/rest/v1/rpc/vinoteka_grape_prefix') {
+        assert.equal(method,'POST');
+        assert.equal(req.headers().authorization,undefined);
+        assert.deepEqual(Object.keys(req.postDataJSON()),['prefix']);
+        return send([]);
+      }
       assert.ok(emails[owner], `Missing or invalid auth on ${method} ${path}`);
       if (path === '/auth/v1/logout') return send({});
       if (path.startsWith('/rest/v1/rpc/vinoteka_telegram_')) {
@@ -249,6 +255,34 @@ async function gallerySizes(page,name,count) {
   await page.locator('#closeDetail').click();
   return sizes;
 }
+
+test('grape suggestions are optional, preserve blends and allow saving unknown text offline', {timeout:30000}, async t=>{
+  const url=await startServer(t),browser=await launch();t.after(()=>browser.close());
+  const context=await browser.newContext({viewport:{width:390,height:844},serviceWorkers:'block'});
+  let outage=false;const lookups=[];
+  await context.route('**/*',route=>{
+    const req=route.request(),target=new URL(req.url());
+    if(target.origin===new URL(url).origin)return route.continue();
+    if(!target.hostname.endsWith('.supabase.co')||target.pathname!=='/rest/v1/rpc/vinoteka_grape_prefix')return route.abort();
+    const {prefix}=req.postDataJSON();lookups.push(prefix);
+    if(outage)return route.abort('internetdisconnected');
+    return route.fulfill({json:['мер','mer'].includes(prefix.toLowerCase())?[{name:'Мерло'}]:[]});
+  });
+  const page=await context.newPage();page.setDefaultTimeout(5000);
+  await page.goto(url);await page.locator('#add').click();
+  const grape=field(page,'grape'),option=page.locator('#journalGrapeOptions').getByRole('button',{name:'Мерло'});
+  await grape.fill('мер');await option.waitFor();assert.equal(await grape.inputValue(),'мер');
+  await grape.fill('Шардоне, Mer');await option.waitFor();assert.equal(await grape.inputValue(),'Шардоне, Mer');
+  await option.click();assert.equal(await grape.inputValue(),'Шардоне, Мерло');
+  await grape.fill('Редкий сорт');await until(()=>lookups.includes('Редкий сорт'),'no-match lookup reached the server');
+  assert.equal(await option.count(),0);
+  outage=true;await context.setOffline(true);
+  const name='Офлайн купаж',manual='Мерло, Свой сорт';
+  await field(page,'name').fill(name);await grape.fill(manual);
+  await until(()=>lookups.includes('Свой сорт'),'attempted offline lookup');
+  await submit(page,name,'grape lookup offline');
+  await assertFormValues(page,{name,grape:manual});
+});
 
 test('wine-card summary skips blanks and wraps in both densities on a narrow iPhone', {timeout:30000}, async t=>{
   const url=await startServer(t),browser=await launch();t.after(()=>browser.close());
@@ -495,7 +529,7 @@ test('manual sync reports a rejected write without losing the recommendation', {
   assert.ok(state.rows.get(A).journal.entries.some(entry=>entry.name===name));
 });
 
-if (process.env.VINOTEKA_PREVIOUS_ROOT) test('an open v20 PWA upgrades without deleting an existing local wine', {timeout: 30000}, async t=>{
+if (process.env.VINOTEKA_PREVIOUS_ROOT) test('an open v23 PWA upgrades without deleting an existing local wine', {timeout: 30000}, async t=>{
   let current=process.env.VINOTEKA_PREVIOUS_ROOT;
   const url=await startServer(t,()=>current),browser=await launch();
   t.after(()=>browser.close());
@@ -503,7 +537,7 @@ if (process.env.VINOTEKA_PREVIOUS_ROOT) test('an open v20 PWA upgrades without d
   page.setDefaultTimeout(5000);
   await page.goto(url);
   await page.waitForFunction(()=>navigator.serviceWorker.controller!==null);
-  assert.match(await page.locator('footer').innerText(),/v20/);
+  assert.match(await page.locator('footer').innerText(),/v23/);
   await page.locator('#add').click();
   await fillCard(page,{name:'Вино до обновления',guideTasting:'Старая заметка'},'apple.png');
   await submit(page,'Вино до обновления','old local wine');
@@ -515,7 +549,7 @@ if (process.env.VINOTEKA_PREVIOUS_ROOT) test('an open v20 PWA upgrades without d
   });
   await context.setOffline(true);
   await page.reload();
-  assert.match(await page.locator('footer').innerText(),/v23/);
+  assert.match(await page.locator('footer').innerText(),/v24/);
   assert.deepEqual(await page.locator('nav [data-tab]').allTextContents(),['Мои вина','Рекомендации','Винодельни','Каталог']);
   await card(page,'Вино до обновления').waitFor();
   await imageSize(page,'Вино до обновления');
