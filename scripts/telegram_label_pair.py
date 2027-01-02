@@ -9,12 +9,38 @@ else:
     from telegram_preview import LabelConflict
 
 ASK = 'Пришли фото обратной стороны этой же бутылки. Разберу обе этикетки вместе.'
+SKIP = 'no_back:'
 
 
 class LabelPair:
     def __init__(self, clock=time.monotonic):
         self.clock = clock
         self.pending = {}
+
+    def skip_button(self, uid):
+        state = self.pending.get(uid)
+        if state and state[0] > self.clock() and type(state[4]) is int and state[4] > 0:
+            return SKIP + str(state[4])
+        return None
+
+    def skip_back(self, uid, callback, linked, permit, download, recognize, acknowledge):
+        if not callback or self.skip_button(uid) != callback:
+            return 'Запрос уже закрыт или устарел.', None
+        try:
+            if not linked(uid):
+                self.pending.pop(uid, None)
+                return 'Сначала привяжи Telegram в аккаунте «Винотеки».', None
+            if not permit(uid):
+                return 'Слишком много запросов. Попробуй позже.', None
+            acknowledge()
+            _, file_id, _, group, mid = self.pending[uid]
+            draft = recognize(download(file_id))
+            if not draft.get('name'):
+                return 'Не удалось прочитать название по этому фото. Пришли более чёткий снимок этикетки.', None
+            self.pending.pop(uid, None)
+            return None, {**draft, '_telegram_source': f'album:{group}' if group else f'photo:{mid}'}
+        except Exception:
+            return 'Не удалось разобрать этикетку. Попробуй ещё раз позже. Ничего не сохранено.', None
 
     def receive(self, message, linked, permit, download, recognize):
         uid = private_id(message)
@@ -38,7 +64,7 @@ class LabelPair:
             if not previous or previous[3] != group:
                 if previous is None and len(self.pending) >= 500:
                     return uid, 'Слишком много запросов. Попробуй позже.', None
-                self.pending[uid] = (now+900,fid,identity,group)
+                self.pending[uid] = (now+900,fid,identity,group,message.get('message_id'))
                 return uid, ASK, None
             if previous[2] == identity:
                 return uid, ASK, None

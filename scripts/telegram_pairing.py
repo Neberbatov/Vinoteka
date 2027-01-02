@@ -5,6 +5,11 @@ import re
 import time
 from urllib.request import build_opener, HTTPRedirectHandler, Request
 
+if __package__:
+    from .telegram_preview import render_draft
+else:
+    from telegram_preview import render_draft
+
 BOT = 'Vinoteka_byDK_bot'
 UUID = r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}'
 
@@ -38,6 +43,14 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 
+def draft_message(label, enrich):
+    try:
+        text = render_draft(label, enrich(dict(label)))
+    except Exception:
+        text = render_draft(label)
+    return {'text': text}
+
+
 def main():
     token = os.environ.get('VINOTEKA_TELEGRAM_BOT_TOKEN', '')
     dsn = os.environ.get('VINOTEKA_PAIRING_DATABASE_URL')
@@ -45,10 +58,10 @@ def main():
     if not dsn or not ca or not re.fullmatch(r'[0-9]+:[A-Za-z0-9_-]+', token):
         raise SystemExit('Missing dedicated pairing configuration')
     import psycopg
-    from telegram_preview import MAX_BYTES, recognize_pair, render_draft
-    from telegram_label_pair import LabelPair
-    from telegram_vintage import VintagePrompts
-    from telegram_save import SaveDrafts
+    from telegram_preview import MAX_BYTES, recognize_pair, recognize_with_detail
+    from telegram_label_pair import ASK, SKIP, LabelPair
+    from telegram_vintage import VintagePrompts, private_id
+    from telegram_save import SaveDrafts, text_draft
     from wine_web import enrich_wine
     opener = build_opener(NoRedirect())
     vision_key = os.environ.get('VINOTEKA_YANDEX_API_KEY')
@@ -62,10 +75,12 @@ def main():
         return enrich_wine(label, vision_key, vision_folder, trusted_sources={})
 
     def render_answer(label):
-        try:
-            return render_draft(label, lookup(label))
-        except Exception:
-            return render_draft(label)
+        if label.get('_manual_text'):
+            fields = (('name','Название'),('brand','Бренд'),('producer','Производитель'),('vintage','Год урожая'),
+                      ('country','Страна'),('region','Регион'),('grape','Сорт'),('style','Тип'),('abv','Крепость'))
+            return {'text':'Черновик · введено вручную\n'+'\n'.join(f'{title}: {label[key]}' for key,title in fields if label.get(key))+'\nНе сохранён.'}
+        evidence={key:value for key,value in label.items() if not key.startswith('_')}
+        return draft_message(evidence, lookup)
 
     def permit(chat):
         now = time.monotonic()
@@ -123,11 +138,11 @@ def main():
         except psycopg.Error:
             return False
 
-    def send_draft(uid, label, text=None):
-        if import_enabled() and (button := saves.offer(uid,label)):
-            api('sendMessage',chat_id=uid,text=text or render_answer(label),reply_markup={'inline_keyboard':[[{'text':'Сохранить в Винотеку','callback_data':button}]]})
-        else:
-            send(uid,text or render_answer(label))
+    def send_draft(uid, label, message=None):
+        params = message if message is not None else render_answer(label)
+        if label.get('_telegram_source') and import_enabled() and (button := saves.offer(uid,label)):
+            params = {**params, 'reply_markup': {'inline_keyboard': [[{'text': 'Сохранить в Винотеку', 'callback_data': button}]]}}
+        api('sendMessage', chat_id=uid, **params)
 
     def handle_save(query):
         sender=query.get('from',{}); chat=query.get('message',{}).get('chat',{}); uid=sender.get('id'); data=query.get('data')
@@ -139,6 +154,32 @@ def main():
         except Exception:
             text='Не удалось подтвердить сохранение. Попробуй нажать кнопку ещё раз.'
         api('answerCallbackQuery',callback_query_id=query['id'],text=text,show_alert=True)
+
+    def finish_photo_draft(uid, message, draft):
+        prompt = vintage.offer(message, draft)
+        saves.clear(uid)
+        send_draft(uid, draft)
+        if prompt:
+            send(uid, prompt)
+
+    def handle_skip(query):
+        message = {'chat': query.get('message', {}).get('chat', {}), 'from': query.get('from', {})}
+        uid = private_id(message)
+        if uid is None or not vision_key or not vision_folder:
+            return
+        acknowledged = False
+        def acknowledge():
+            nonlocal acknowledged
+            api('answerCallbackQuery',callback_query_id=query['id'],text='Разбираю лицевую этикетку…')
+            acknowledged = True
+        notice, draft = pairs.skip_back(uid, query['data'], linked, permit, download,
+            lambda photo: recognize_with_detail(photo, vision_key, vision_folder, opener.open, front_only=True), acknowledge)
+        if not acknowledged:
+            api('answerCallbackQuery',callback_query_id=query['id'],text=notice or 'Запрос недоступен.',show_alert=True)
+        elif notice:
+            send(uid, notice)
+        elif draft:
+            finish_photo_draft(uid, message, draft)
 
     try:
         if api('getMe')['username'].casefold() != BOT.casefold() or api('getWebhookInfo').get('url'):
@@ -155,22 +196,47 @@ def main():
                 ready = True
             for update in updates:
                 if 'callback_query' in update:
-                    handle_save(update['callback_query']); offset=update['update_id']+1
+                    query = update['callback_query']
+                    data = query.get('data')
+                    if isinstance(data, str) and data.startswith(SKIP):
+                        handle_skip(query)
+                    else:
+                        handle_save(query)
+                    offset=update['update_id']+1
                     continue
                 message = update.get('message', {})
+                mid=message.get('message_id')
                 if vision_key and vision_folder and message.get('photo'):
                     result = pairs.receive(message, linked, permit, download,
                         lambda front, back: recognize_pair(front, back, vision_key, vision_folder, opener.open))
                     if result:
                         uid, notice, draft = result
-                        prompt = vintage.offer(message, draft or {})
-                        saves.clear(uid)
+                        if draft and type(mid) is int and mid>0:
+                            group=message.get('media_group_id')
+                            draft['_telegram_source']=f'album:{group}' if isinstance(group,str) and group else f'photo:{mid}'
                         if notice:
-                            send(uid,notice)
+                            vintage.offer(message, {})
+                            saves.clear(uid)
+                            if notice == ASK and (button := pairs.skip_button(uid)):
+                                api('sendMessage', chat_id=uid, text=notice,
+                                    reply_markup={'inline_keyboard': [[{'text': 'Нет фото', 'callback_data': button}]]})
+                            else:
+                                send(uid,notice)
+                        elif draft:
+                            finish_photo_draft(uid, message, draft)
+                elif isinstance(raw:=message.get('text'),str) and re.match(r'^/wine(?:\s|$)',raw,re.I):
+                    uid=private_id(message)
+                    if uid is not None and type(mid) is int and mid>0:
+                        if not linked(uid):
+                            send(uid,'Сначала привяжи Telegram в аккаунте «Винотеки».')
+                        elif (draft:=text_draft(raw)) is None:
+                            send(uid,'Пришли одним сообщением:\n/wine\nНазвание: Саперави\nПроизводитель: Название винодельни\nГод: 2022\nЕсли год неизвестен, не добавляй строку с годом.')
                         else:
+                            saves.clear(uid)
+                            draft['_telegram_source']=f'text:{mid}'
+                            prompt=vintage.offer(message,draft)
                             send_draft(uid,draft)
-                        if prompt:
-                            send(uid, prompt)
+                            if prompt: send(uid,prompt)
                 else:
                     updated={}
                     if answer := vintage.answer(message, linked, render_answer, lambda uid,label:updated.update(label)):

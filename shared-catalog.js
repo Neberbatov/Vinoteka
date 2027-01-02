@@ -31,7 +31,9 @@
   const result=searchSharedWines(rows,Object.fromEntries(new FormData(filters)));
   if(!result.length){list.append(node('p',rows.length?'Ничего не найдено.':'Пока нет опубликованных вин.','empty'));return;}
   for(const w of result){
-   const card=node('article','','entry'),content=node('div','','details');const heading=node('h2',w.name);if(w.country)heading.append(countryFlagButton(country(w.country)));content.append(heading);if(w.brand)content.append(node('p',w.brand,'wine-brand'));if(w.winery)content.append(node('p',`Производитель: ${w.winery}`,'meta'));content.append(node('p',[w.region,w.vintage,w.style,w.wine_type,w.grape].filter(Boolean).join(' · '),'meta'));
+   const card=node('article','','entry'),content=node('div','','details');const heading=node('h2',w.name);if(w.country)heading.append(countryFlagButton(country(w.country)));content.append(heading);if(w.brand)content.append(node('p',w.brand,'wine-brand'));if(w.winery)content.append(node('p',`Производитель: ${w.winery}`,'meta'));
+   appendWineCardSummary(content,w.region,w.vintage,w.grape);
+   const type=[w.style,w.wine_type].filter(Boolean).join(' · ');if(type)content.append(node('p',type,'meta'));
    if(w.guide_score!==null&&w.guide_score!==undefined)content.append(node('p',`Оценка гида: ${w.guide_score}/100${w.guide?' · '+w.guide:''}`,'meta'));
    if(/^https?:\/\//i.test(w.guide_source??'')){const a=node('a','Источник');a.href=w.guide_source;a.target='_blank';a.rel='noopener noreferrer';content.append(a);}
    const existing=entries.find(e=>e.catalogId===w.id||[e.name,e.winery,e.country,e.region,e.year].map(norm).join('\u0000')===[w.name,w.winery,country(w.country),w.region,w.vintage].map(norm).join('\u0000')),button=node('button',existing?(existing.status==='tasted'?'В моих винах':'В рекомендациях'):'В рекомендации','quiet');button.type='button';button.disabled=!!existing;

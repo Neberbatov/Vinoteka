@@ -9,7 +9,7 @@ const { createServer } = require('node:http');
 const { extname, resolve } = require('node:path');
 const { test } = require('node:test');
 const { setTimeout: delay } = require('node:timers/promises');
-const { chromium } = require('playwright-core');
+const { chromium, devices } = require('playwright-core');
 
 const root = resolve(process.env.VINOTEKA_ROOT || resolve(__dirname, '..'));
 const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.webmanifest': 'application/manifest+json' };
@@ -250,6 +250,54 @@ async function gallerySizes(page,name,count) {
   return sizes;
 }
 
+test('wine-card summary skips blanks and wraps in both densities on a narrow iPhone', {timeout:30000}, async t=>{
+  const url=await startServer(t),browser=await launch();t.after(()=>browser.close());
+  const page=await browser.newPage({...devices['iPhone SE'],serviceWorkers:'block'});
+  page.setDefaultTimeout(5000);
+  const region='Долина Дона',year='2019',grape='Красностоп Золотовский';
+  const longGrape='Красностоп'.repeat(10);
+  const cases=[
+    [{region,year,grape},'Долина Дона · 2019 · Красностоп Золотовский'],
+    [{year,grape},'2019 · Красностоп Золотовский'],
+    [{region,grape},'Долина Дона · Красностоп Золотовский'],
+    [{region,year},'Долина Дона · 2019'],
+    [{region},region], [{year},year], [{grape},grape], [{region:' ',year:' ',grape:' '},null],
+    [{region,year,grape:longGrape},`${region} · ${year} · ${longGrape}`],
+  ];
+  const entries=cases.map(([fields],i)=>({id:String(i),name:`Образец ${i}`,status:i===8?'wish':'tasted',...fields}));
+  const journal=JSON.stringify({version:1,entries});
+  await page.addInitScript(journal=>{
+    if(!localStorage.getItem('vinoteka-2027-v1'))localStorage.setItem('vinoteka-2027-v1',journal);
+  },journal);
+  await page.goto(url);
+  const summary=i=>page.locator('#list .entry').filter({has:card(page,`Образец ${i}`)}).locator('.wine-card-summary');
+  for(const [i,[,expected]] of cases.slice(0,8).entries()){
+    if(expected===null)assert.equal(await summary(i).count(),0,'no summary block for blank fields');
+    else assert.deepEqual(await summary(i).allTextContents(),[expected]);
+  }
+  assert.equal(await page.locator('#list .specs').getByText('Регион',{exact:true}).count(),0,'region is not duplicated');
+  await page.locator('#filters summary').click();
+  await page.locator('#filterForm [name=region]').fill(region);
+  assert.equal(await page.locator('#list .entry').count(),4,'the region filter still works');
+  await page.locator('#filterForm [name=region]').clear();
+  await page.locator('#filters summary').click();
+  await assertFormValues(page,{name:'Образец 0',region,year,grape});
+  await page.locator('[data-tab=wish]').click();
+  assert.equal(await summary(8).textContent(),cases[8][1]);
+  for(const size of ['s','m']){
+    await page.locator(`[data-size=${size}]`).click();
+    const layout=await summary(8).evaluate(el=>{
+      const range=document.createRange(),root=document.documentElement;
+      range.selectNodeContents(el);
+      return {lineCount:range.getClientRects().length,viewport:root.clientWidth,documentWidth:root.scrollWidth,summaryWidth:el.clientWidth,summaryContent:el.scrollWidth};
+    });
+    assert.ok(layout.lineCount>1,`${size}: long summary wraps`);
+    assert.equal(layout.summaryContent,layout.summaryWidth,`${size}: no overflow within the summary`);
+    assert.equal(layout.documentWidth,layout.viewport,`${size}: no horizontal page scroll`);
+  }
+  assert.equal(await page.evaluate(()=>localStorage.getItem('vinoteka-2027-v1')),journal);
+});
+
 const profileLabel='Дегустационный профиль';
 const profileTags=['чёрные ягоды','средняя кислотность','плотные танины'];
 const detailSection=(page,label)=>page.locator('#detailBody section').filter({has:page.getByRole('heading',{name:label,exact:true})});
@@ -467,7 +515,7 @@ if (process.env.VINOTEKA_PREVIOUS_ROOT) test('an open v20 PWA upgrades without d
   });
   await context.setOffline(true);
   await page.reload();
-  assert.match(await page.locator('footer').innerText(),/v21/);
+  assert.match(await page.locator('footer').innerText(),/v23/);
   assert.deepEqual(await page.locator('nav [data-tab]').allTextContents(),['Мои вина','Рекомендации','Винодельни','Каталог']);
   await card(page,'Вино до обновления').waitFor();
   await imageSize(page,'Вино до обновления');
