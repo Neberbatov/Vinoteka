@@ -136,7 +136,7 @@ def render_draft(data, web=None):
         elif not additions and not has_description and not web.ambiguous:
             lines.append('Подтверждённых дополнений из интернета нет.')
     lines.append('Черновик не сохранён в дневник.')
-    if not data.get('paired'):
+    if not data.get('paired') and not data.get('front_only'):
         lines.append('Чтобы дополнить, пришли второе фото ответом на этот черновик.')
     return '\n'.join(lines)
 
@@ -244,6 +244,14 @@ def recognize_yandex(photo, api_key, folder_id, open_request, *, detail=None, ba
     draft = json.loads(text);
     if not isinstance(draft,dict) or set(draft) != set(names) or any(v is not None and not isinstance(v,str) for v in draft.values()):
         raise ValueError('Unexpected draft')
+    grape = canonical(clean(draft.get('grape')))
+    if re.search(r'\b(?:шампань|champagne|или|or|возможно|possibly|probably|не указано|не указан|not stated|not specified|предположительно)\b', grape):
+        draft['grape'] = None
+    style = canonical(clean(draft.get('style')))
+    if style in ('', 'blanc de blancs', 'блан де блан', 'блан де бланс') and re.search(r'\b(?:brut|брют)\b', canonical(clean(draft.get('name')))):
+        draft['style'] = 'Брют'
+    elif style in ('blanc de blancs', 'блан де блан', 'блан де бланс'):
+        draft['style'] = None
     if front_only:
         # A front scan alone does not establish the legal manufacturer.
         draft['producer'] = None

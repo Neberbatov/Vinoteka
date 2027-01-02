@@ -93,6 +93,9 @@ class LabelWorkflowTests(unittest.TestCase):
                     self.assertIn('brand, line', params['instructions'])
                     self.assertEqual(params['reasoning'], {'effort': 'none'})
                     model.pop('match')
+                    model['grape']='Шампань (или Пино Блан, если требуется уточнение от производителя, но на этикетке не указано)'
+                    model['style']='Блан де Блан'
+                    model['name']='PRIMUM ALVEUS BLANC DE BLANCS BRUT'
                 data = {'status': 'completed', 'output': [{'type': 'message', 'content': [
                     {'type': 'output_text', 'text': json.dumps(model)}]}]}
             else:
@@ -149,6 +152,10 @@ class LabelWorkflowTests(unittest.TestCase):
         self.assertIn('Указано вами\nГод урожая: 2022', replies[-1]['text'])
         card = next(e[2] for e in events if e[0] == 'store')
         self.assertEqual((card['year'],card['brand'],card['winery']),('2022','Winery',''))
+        self.assertNotIn('Чтобы дополнить', replies[-1]['text'])
+        self.assertNotIn('Сорт винограда:', replies[-1]['text'])
+        self.assertIn('Тип и вид на этикетке: Брют', replies[-1]['text'])
+        self.assertEqual((card['grape'],card['wineType']),('','Брют'))
 
     def test_redelivered_photo_pair_after_restart_keeps_same_import_request(self):
         def replay():

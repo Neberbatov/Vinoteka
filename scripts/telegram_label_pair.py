@@ -38,7 +38,7 @@ class LabelPair:
             if not draft.get('name'):
                 return 'Не удалось прочитать название по этому фото. Пришли более чёткий снимок этикетки.', None
             self.pending.pop(uid, None)
-            return None, {**draft, '_telegram_source': f'album:{group}' if group else f'photo:{mid}'}
+            return None, {**draft, 'front_only': True, '_telegram_source': f'album:{group}' if group else f'photo:{mid}'}
         except Exception:
             return 'Не удалось разобрать этикетку. Попробуй ещё раз позже. Ничего не сохранено.', None
 
