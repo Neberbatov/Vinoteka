@@ -46,7 +46,7 @@ class LabelPair:
             return 'Не удалось разобрать этикетку. Попробуй ещё раз позже. Ничего не сохранено.', None
 
     def receive(self, message, linked, permit, download, recognize):
-        uid = private_id(message)
+        uid = private_id(message, allow_forward_photo=True)
         if uid is None or not message.get('photo'):
             return None
         now = self.clock()

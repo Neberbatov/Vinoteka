@@ -154,7 +154,7 @@ def main():
             elif (len(brand_prompts)<500 and label.get('name') and not (label.get('brand') or label.get('producer'))
                   and re.fullmatch(r'(?:18|19|20)[0-9]{2}',label.get('vintage') or '')):
                 brand_prompts[uid] = (now+900, dict(label))
-                params = {**params, 'text': params['text']+'\n\nЧтобы сохранить, укажи бренд: /brand Название бренда'}
+                params = {**params, 'text': params['text']+'\n\nНапиши название бренда следующим сообщением, чтобы сохранить карточку.'}
         api('sendMessage', chat_id=uid, **params)
 
     def handle_save(query):
@@ -238,19 +238,7 @@ def main():
                                 send(uid,notice)
                         elif draft:
                             finish_photo_draft(uid, message, draft)
-                elif isinstance(raw:=message.get('text'),str) and re.match(r'^/brand(?:\s|$)',raw,re.I):
-                    uid=private_id(message)
-                    if uid is not None:
-                        current=brand_prompts.get(uid)
-                        brand=raw[6:].strip()
-                        if not current or current[0]<=time.monotonic() or not linked(uid):
-                            brand_prompts.pop(uid,None)
-                            send(uid,'Нет активного черновика для уточнения бренда. Пришли фото заново.')
-                        elif not brand or len(brand)>120 or any(not c.isprintable() for c in brand):
-                            send(uid,'Введи бренд одной строкой: /brand Название бренда')
-                        else:
-                            send_draft(uid,{**current[1], 'brand':brand, 'manual_brand':True})
-                elif isinstance(raw,str) and re.match(r'^/wine(?:\s|$)',raw,re.I):
+                elif isinstance(raw:=message.get('text'),str) and re.match(r'^/wine(?:\s|$)',raw,re.I):
                     uid=private_id(message)
                     if uid is not None and type(mid) is int and mid>0:
                         if not linked(uid):
@@ -263,6 +251,17 @@ def main():
                             prompt=vintage.offer(message,draft)
                             send_draft(uid,draft)
                             if prompt: send(uid,prompt)
+                elif (isinstance(raw,str) and not raw.lstrip().startswith('/')
+                      and (uid:=private_id(message)) in brand_prompts):
+                    expiry, draft = brand_prompts[uid]
+                    brand = raw.strip()
+                    if expiry<=time.monotonic() or not linked(uid):
+                        brand_prompts.pop(uid,None)
+                        send(uid,'Черновик недоступен. Пришли фото заново.')
+                    elif not brand or len(brand)>120 or any(not c.isprintable() for c in brand):
+                        send(uid,'Напиши название бренда одной строкой, до 120 символов.')
+                    else:
+                        send_draft(uid,{**draft, 'brand':brand, 'manual_brand':True})
                 else:
                     updated={}
                     if answer := vintage.answer(message, linked, render_answer, lambda uid,label:updated.update(label)):

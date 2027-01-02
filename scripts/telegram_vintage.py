@@ -6,11 +6,12 @@ YEAR = re.compile(r'(?:18|19|20)[0-9]{2}|2100')
 PROMPT = 'Уточните год урожая: отправьте его четырьмя цифрами, например 2022.'
 
 
-def private_id(message):
+def private_id(message, *, allow_forward_photo=False):
     chat, sender = message.get('chat', {}), message.get('from', {})
     uid = sender.get('id')
     return uid if (type(uid) is int and uid > 0 and chat.get('id') == uid and chat.get('type') == 'private'
-                   and not sender.get('is_bot') and 'forward_origin' not in message) else None
+                   and not sender.get('is_bot') and ('forward_origin' not in message
+                       or (allow_forward_photo and bool(message.get('photo'))))) else None
 
 
 class VintagePrompts:
@@ -19,7 +20,7 @@ class VintagePrompts:
         self.pending = {}
 
     def offer(self, message, draft):
-        uid = private_id(message)
+        uid = private_id(message, allow_forward_photo=True)
         if uid is None:
             return None
         now = self.clock()

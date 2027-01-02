@@ -18,7 +18,7 @@ class EndOfUpdates(BaseException):
 
 
 class LabelWorkflowTests(unittest.TestCase):
-    def run_flow(self, *, album=False, match='yes', vintage=None, confirm=False, text_entry=None, front_only=False, missing_brand=False):
+    def run_flow(self, *, album=False, match='yes', vintage=None, confirm=False, text_entry=None, front_only=False, missing_brand=False, forwarded=False):
         events, replies = [], []
         chat = {'id': 42, 'type': 'private'}
         sender = {'id': 42}
@@ -26,6 +26,8 @@ class LabelWorkflowTests(unittest.TestCase):
 
         def photo(side):
             message = {'chat': chat, 'from': sender, 'message_id': 11 if side=='front' else 12, 'photo': [{'file_id': side}]}
+            if forwarded:
+                message['forward_origin'] = {'type':'hidden_user','sender_user_name':'Original sender'}
             if album:
                 message['media_group_id'] = 'same-album'
             return message
@@ -51,12 +53,13 @@ class LabelWorkflowTests(unittest.TestCase):
                            {'update_id': 4, 'callback_query': {**query, 'id': 'duplicate'}}]
                 else:
                     yield [{'update_id': 2, 'message': photo('back')}]
-            if text_entry is None:
+            if text_entry is None and vintage is None:
                 yield [{'update_id': 5, 'message': message('22')},
                        {'update_id': 6, 'message': message('2022')}]
             if missing_brand:
-                self.assertIn('/brand', replies[-1]['text'])
-                yield [{'update_id': 12, 'message': message('/brand Primum Alveus')}]
+                self.assertIn('название бренда', replies[-1]['text'])
+                self.assertNotIn('/brand', replies[-1]['text'])
+                yield [{'update_id': 12, 'message': message('Primum Alveus')}]
             if confirm:
                 self.assertNotIn('store', [e[0] for e in events])
                 self.assertTrue(replies and 'reply_markup' in replies[-1], 'no confirmation offered')
@@ -173,6 +176,16 @@ class LabelWorkflowTests(unittest.TestCase):
         self.assertIn('Бренд: Primum Alveus', replies[-1]['text'])
         card = next(e[2] for e in events if e[0] == 'store')
         self.assertEqual((card['year'],card['brand'],card['winery']),('2019','Primum Alveus',''))
+
+    def test_forwarded_photos_use_current_chat_and_still_ask_for_year(self):
+        events, replies = self.run_flow(forwarded=True, confirm=True)
+        self.assertIn('Уточните год урожая', replies[2]['text'])
+        self.assertEqual([e[1] for e in events if e[0] == 'store'], [42])
+
+    def test_forwarded_front_can_be_used_without_back_photo(self):
+        events, replies = self.run_flow(forwarded=True, front_only=True, confirm=True)
+        self.assertEqual([e[1] for e in events if e[0] == 'download'], ['front'])
+        self.assertIn('Год урожая: 2022', replies[-1]['text'])
 
     def test_explicit_text_draft_saves_only_after_confirmation(self):
         events, replies = self.run_flow(confirm=True, text_entry='/wine\nНазвание: Саперави\nПроизводитель: Долина\nГод: 2022')
