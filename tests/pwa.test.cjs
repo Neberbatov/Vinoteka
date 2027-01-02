@@ -5,17 +5,18 @@ const {resolve}=require('node:path');
 const {runInNewContext}=require('node:vm');
 const read=name=>readFileSync(resolve(__dirname,'..',name),'utf8');
 
-test('updated HTML bypasses previous script and photo editor stylesheet URLs offline',async()=>{
+test('updated HTML bypasses previous script and wine stylesheet URLs offline',async()=>{
  const html=read('index.html');
  const scripts=[...html.matchAll(/<script\b[^>]*\bsrc="([^"]+)"/g)].map(m=>m[1]);
- const editorStyle=html.match(/<link rel="stylesheet" href="([^\"]*wine-editor\.css[^\"]*)"/)?.[1];
+ const wineStyles=[...html.matchAll(/<link rel="stylesheet" href="([^"]*wine-(?:editor|guide)\.css[^"]*)"/g)].map(m=>m[1]);
+ assert.equal(wineStyles.length,2);
  assert.ok(scripts.length);
  let install,finished,precached;
  const self={registration:{scope:'https://example.test/Vinoteka/'},addEventListener:(type,fn)=>{if(type==='install')install=fn;},skipWaiting:async()=>{}};
  runInNewContext(read('sw.js'),{self,URL,Request,caches:{open:async()=>({addAll:async paths=>{precached=Array.from(paths,p=>typeof p==='string'?p:p.url);}})}});
  install({waitUntil:p=>{finished=p;}});
  await finished;
- const sources=[...scripts,editorStyle];
+ const sources=[...scripts,...wineStyles];
  for(const src of sources){
   assert.match(src,/\.(?:js|css)\?v=\d+$/,`${src} can reuse stale assets`);
   assert.ok(precached.includes(src)||precached.includes(new URL(src,self.registration.scope).href),`${src} not available offline`);

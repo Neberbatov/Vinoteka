@@ -250,6 +250,49 @@ async function gallerySizes(page,name,count) {
   return sizes;
 }
 
+const profileLabel='Дегустационный профиль';
+const profileTags=['чёрные ягоды','средняя кислотность','плотные танины'];
+const detailSection=(page,label)=>page.locator('#detailBody section').filter({has:page.getByRole('heading',{name:label,exact:true})});
+
+test('a tasting profile is optional, uses distinct short tags, and keeps legacy notes', {timeout:30000}, async t=>{
+  const url=await startServer(t),browser=await launch();t.after(()=>browser.close());
+  const page=await browser.newPage({viewport:{width:320,height:680},isMobile:true,hasTouch:true});page.setDefaultTimeout(5000);
+  const name='Запись с заметками',guideTasting='Старая заметка гида',notes='Моё впечатление';
+  await page.goto(url);await page.waitForFunction(()=>navigator.serviceWorker.controller!==null);
+  await page.evaluate(wine=>localStorage.setItem('vinoteka-2027-v1',JSON.stringify({version:1,entries:[wine]})),
+    {id:'legacy',status:'tasted',name,guideTasting,notes});
+  await page.reload();await card(page,name).click();
+  assert.equal(await detailSection(page,profileLabel).count(),0);
+  await detailSection(page,'Дегустация').getByText(guideTasting,{exact:true}).waitFor();
+  await page.locator('#editDetail').click();
+  assert.equal(await field(page,'tastingTags').inputValue(),'');
+  await field(page,'tastingTags').fill('чёрные ягоды, ЧЁРНЫЕ ЯГОДЫ');
+  await page.locator(form).getByRole('button',{name:'Сохранить'}).click();
+  await page.locator('#formError').getByText(/от 3 до 5/).waitFor();
+  await field(page,'tastingTags').fill('  чёрные  ягоды, ЧЁРНЫЕ ЯГОДЫ,,\nсредняя кислотность, плотные танины');
+  await submit(page,name,'Save normalized profile');
+  await page.context().setOffline(true);await page.reload();await card(page,name).click();
+  const section=detailSection(page,profileLabel);
+  assert.deepEqual(await section.locator('li').allTextContents(),profileTags);
+  await assertTagsWrap(section);
+  await detailSection(page,'Дегустация').getByText(guideTasting,{exact:true}).waitFor();
+  await detailSection(page,'Моё мнение').getByText(notes,{exact:true}).waitFor();
+  await page.locator('#editDetail').click();
+  assert.equal(await field(page,'tastingTags').inputValue(),profileTags.join(', '));
+  await field(page,'tastingTags').fill('');await submit(page,name,'Clear profile');
+  await page.reload();await card(page,name).click();
+  assert.equal(await section.count(),0);
+  await detailSection(page,'Дегустация').getByText(guideTasting,{exact:true}).waitFor();
+  assert.equal(await page.evaluate(()=>Object.hasOwn(JSON.parse(localStorage.getItem('vinoteka-2027-v1')).entries[0],'tastingTags')),false);
+});
+
+async function assertTagsWrap(section) {
+  assert.equal(await section.evaluate(el=>{
+    const list=el.querySelector('ul'),tags=[...list.children],dialog=el.closest('dialog');
+    return new Set(tags.map(tag=>tag.offsetTop)).size>1&&list.scrollWidth<=list.clientWidth&&dialog.scrollWidth<=dialog.clientWidth;
+  }),true,'Tags wrap into rows without horizontal overflow');
+}
+
 test('brand stands out without replacing the legacy manufacturer, including after reload', {timeout:30000}, async t=>{
   const url=await startServer(t),browser=await launch();t.after(()=>browser.close());
   const page=await browser.newPage({viewport:{width:390,height:844},serviceWorkers:'block'});page.setDefaultTimeout(5000);
@@ -323,11 +366,16 @@ test('JSON import without photo files leaves all three photo slots available', {
   const page=await browser.newPage();page.setDefaultTimeout(5000);await page.goto(url);
   const name='Запись из копии', photoIds=[A,B,'33333333-3333-4333-8333-333333333333'];
   await page.locator('#backup').click();
-  await page.locator('#importFile').setInputFiles({name:'backup.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify({version:1,entries:[{id:'backup-wine',name,status:'tasted',photoIds,photoId:A}]}))});
+  await page.locator('#importFile').setInputFiles({name:'backup.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify({version:1,entries:[{id:'backup-wine',name,status:'tasted',photoIds,photoId:A,tastingTags:profileTags}]}))});
   await page.locator('#backupStatus').getByText(/Добавлено вин: 1/).waitFor();await page.locator('#closeBackup').click();
   await openEdit(page,name);
   assert.equal(await photoTiles(page).count(),0);
   assert.equal(await page.locator('#chooseWinePhoto').isEnabled(),true);
+  assert.equal(await field(page,'tastingTags').inputValue(),profileTags.join(', '));
+  await page.locator('#closeEditor').click();await page.locator('#backup').click();
+  const downloaded=page.waitForEvent('download');await page.locator('#export').click();
+  const copy=JSON.parse(await readFile(await (await downloaded).path(),'utf8'));
+  assert.deepEqual(copy.entries[0].tastingTags,profileTags);
 });
 
 test('ordered account gallery survives a failed local transaction and a partial upload', {timeout:45000}, async t=>{
@@ -399,7 +447,7 @@ test('manual sync reports a rejected write without losing the recommendation', {
   assert.ok(state.rows.get(A).journal.entries.some(entry=>entry.name===name));
 });
 
-if (process.env.VINOTEKA_PREVIOUS_ROOT) test('an open v19 PWA upgrades without deleting an existing local wine', {timeout: 30000}, async t=>{
+if (process.env.VINOTEKA_PREVIOUS_ROOT) test('an open v20 PWA upgrades without deleting an existing local wine', {timeout: 30000}, async t=>{
   let current=process.env.VINOTEKA_PREVIOUS_ROOT;
   const url=await startServer(t,()=>current),browser=await launch();
   t.after(()=>browser.close());
@@ -407,9 +455,9 @@ if (process.env.VINOTEKA_PREVIOUS_ROOT) test('an open v19 PWA upgrades without d
   page.setDefaultTimeout(5000);
   await page.goto(url);
   await page.waitForFunction(()=>navigator.serviceWorker.controller!==null);
-  assert.match(await page.locator('footer').innerText(),/v19/);
+  assert.match(await page.locator('footer').innerText(),/v20/);
   await page.locator('#add').click();
-  await fillCard(page,{name:'Вино до обновления'},'apple.png');
+  await fillCard(page,{name:'Вино до обновления',guideTasting:'Старая заметка'},'apple.png');
   await submit(page,'Вино до обновления','old local wine');
   current=root;
   await page.evaluate(async()=>{
@@ -419,10 +467,11 @@ if (process.env.VINOTEKA_PREVIOUS_ROOT) test('an open v19 PWA upgrades without d
   });
   await context.setOffline(true);
   await page.reload();
-  assert.match(await page.locator('footer').innerText(),/v20/);
+  assert.match(await page.locator('footer').innerText(),/v21/);
   assert.deepEqual(await page.locator('nav [data-tab]').allTextContents(),['Мои вина','Рекомендации','Винодельни','Каталог']);
   await card(page,'Вино до обновления').waitFor();
   await imageSize(page,'Вино до обновления');
+  await assertFormValues(page,{name:'Вино до обновления',guideTasting:'Старая заметка',tastingTags:''});
 });
 
 test('Telegram pairing UI opens the dedicated bot, confirms and unlinks', {timeout:30000}, async t=>{
@@ -445,6 +494,7 @@ test('Telegram pairing UI opens the dedicated bot, confirms and unlinks', {timeo
 
 for (const mode of ['create', 'edit']) {
   test(`signed-in offline ${mode} survives reload and syncs once without leaking accounts`, { timeout: 45000 }, async t => {
+    const formValues={...allFields,tastingTags:profileTags.join(', ')};
     const url = await startServer(t);
     const browser = await launch();
     t.after(() => browser.close());
@@ -476,7 +526,7 @@ for (const mode of ['create', 'edit']) {
     const writeCount = state.writes.length;
     const attemptCount = state.patchAttempts.length;
     const uploadCount = state.uploads.length;
-    await fillCard(page, allFields, image);
+    await fillCard(page, formValues, image);
     if(mode==='edit')await makePrimary(page,1);
     state.outage = true;
     await submit(page, allFields.name, `Supabase aborted during offline ${mode}`);
@@ -498,7 +548,7 @@ for (const mode of ['create', 'edit']) {
     await page.locator('nav [data-tab=wineries]').click();await page.locator('#winerySearch').waitFor();
     await page.locator('nav [data-tab=tasted]').click();await card(page, allFields.name).waitFor();
     assert.deepEqual(await imageSize(page, allFields.name), size, 'Selected photo survives real offline PWA reload');
-    await assertFormValues(page, allFields);
+    await assertFormValues(page, formValues);
     assert.deepEqual(state.otp, [emails[A]], 'Offline reload did not request another code');
     assert.deepEqual(state.verifies, [A], 'Offline reload did not repeat OTP verification');
     assert.equal(state.writes.length, writeCount);
@@ -511,6 +561,7 @@ for (const mode of ['create', 'edit']) {
     const [saved] = row.journal.entries;
     if (previousId) assert.equal(saved.id, previousId, 'Edit must retain the original card ID');
     for (const [name, value] of Object.entries(allFields)) assert.equal(saved[name], value, `Synced field: ${name}`);
+    assert.deepEqual(saved.tastingTags,profileTags);
     assert.ok(state.photos.has(`${A}/${saved.photoId}.jpg`), 'Synced journal references an uploaded photo owned by A');
     if(previousId)assert.equal(saved.photoIds[1],'44444444-4444-4444-8444-444444444444','Editing preserves the legacy account photo');
 
@@ -522,7 +573,7 @@ for (const mode of ['create', 'edit']) {
     await remote.goto(url);
     await signIn(remote, A);
     assert.deepEqual(await imageSize(remote, allFields.name), size, 'Remote device receives the correct image');
-    await assertFormValues(remote,allFields);
+    await assertFormValues(remote,formValues);
     await remote.locator('nav [data-tab=catalog]').click();
     await remote.locator('#sharedList').getByRole('heading',{name:/Открытое белое/}).waitFor();
     await remote.locator('#sharedFilters [name=query]').fill('марка каталога');
