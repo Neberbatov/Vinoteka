@@ -70,6 +70,7 @@ def main():
     pairs = LabelPair()
     vintage = VintagePrompts()
     saves = SaveDrafts()
+    brand_prompts = {}
 
     def lookup(label):
         return enrich_wine(label, vision_key, vision_folder, trusted_sources={})
@@ -139,9 +140,19 @@ def main():
             return False
 
     def send_draft(uid, label, message=None):
+        now = time.monotonic()
+        for chat, (expiry, _) in list(brand_prompts.items()):
+            if expiry <= now:
+                brand_prompts.pop(chat)
+        brand_prompts.pop(uid, None)
         params = message if message is not None else render_answer(label)
-        if label.get('_telegram_source') and import_enabled() and (button := saves.offer(uid,label)):
-            params = {**params, 'reply_markup': {'inline_keyboard': [[{'text': 'Сохранить в Винотеку', 'callback_data': button}]]}}
+        if label.get('_telegram_source') and import_enabled():
+            if button := saves.offer(uid,label):
+                params = {**params, 'reply_markup': {'inline_keyboard': [[{'text': 'Сохранить в Винотеку', 'callback_data': button}]]}}
+            elif (len(brand_prompts)<500 and label.get('name') and not (label.get('brand') or label.get('producer'))
+                  and re.fullmatch(r'(?:18|19|20)[0-9]{2}',label.get('vintage') or '')):
+                brand_prompts[uid] = (now+900, dict(label))
+                params = {**params, 'text': params['text']+'\n\nЧтобы сохранить, укажи бренд: /brand Название бренда'}
         api('sendMessage', chat_id=uid, **params)
 
     def handle_save(query):
@@ -217,6 +228,7 @@ def main():
                         if notice:
                             vintage.offer(message, {})
                             saves.clear(uid)
+                            brand_prompts.pop(uid, None)
                             if notice == ASK and (button := pairs.skip_button(uid)):
                                 api('sendMessage', chat_id=uid, text=notice,
                                     reply_markup={'inline_keyboard': [[{'text': 'Нет фото', 'callback_data': button}]]})
@@ -224,7 +236,19 @@ def main():
                                 send(uid,notice)
                         elif draft:
                             finish_photo_draft(uid, message, draft)
-                elif isinstance(raw:=message.get('text'),str) and re.match(r'^/wine(?:\s|$)',raw,re.I):
+                elif isinstance(raw:=message.get('text'),str) and re.match(r'^/brand(?:\s|$)',raw,re.I):
+                    uid=private_id(message)
+                    if uid is not None:
+                        current=brand_prompts.get(uid)
+                        brand=raw[6:].strip()
+                        if not current or current[0]<=time.monotonic() or not linked(uid):
+                            brand_prompts.pop(uid,None)
+                            send(uid,'Нет активного черновика для уточнения бренда. Пришли фото заново.')
+                        elif not brand or len(brand)>120 or any(not c.isprintable() for c in brand):
+                            send(uid,'Введи бренд одной строкой: /brand Название бренда')
+                        else:
+                            send_draft(uid,{**current[1], 'brand':brand, 'manual_brand':True})
+                elif isinstance(raw,str) and re.match(r'^/wine(?:\s|$)',raw,re.I):
                     uid=private_id(message)
                     if uid is not None and type(mid) is int and mid>0:
                         if not linked(uid):

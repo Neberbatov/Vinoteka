@@ -18,7 +18,7 @@ class EndOfUpdates(BaseException):
 
 
 class LabelWorkflowTests(unittest.TestCase):
-    def run_flow(self, *, album=False, match='yes', vintage=None, confirm=False, text_entry=None, front_only=False):
+    def run_flow(self, *, album=False, match='yes', vintage=None, confirm=False, text_entry=None, front_only=False, missing_brand=False):
         events, replies = [], []
         chat = {'id': 42, 'type': 'private'}
         sender = {'id': 42}
@@ -54,12 +54,15 @@ class LabelWorkflowTests(unittest.TestCase):
             if text_entry is None:
                 yield [{'update_id': 5, 'message': message('22')},
                        {'update_id': 6, 'message': message('2022')}]
+            if missing_brand:
+                self.assertIn('/brand', replies[-1]['text'])
+                yield [{'update_id': 12, 'message': message('/brand Primum Alveus')}]
             if confirm:
                 self.assertNotIn('store', [e[0] for e in events])
                 self.assertTrue(replies and 'reply_markup' in replies[-1], 'no confirmation offered')
                 button = replies[-1]['reply_markup']['inline_keyboard'][0][0]
                 self.assertEqual(button['text'], 'Сохранить в Винотеку')
-                yield [{'update_id': 7, 'callback_query': {'id': 'callback', 'from': sender,
+                yield [{'update_id': 13, 'callback_query': {'id': 'callback', 'from': sender,
                         'message': {'chat': chat}, 'data': button['callback_data']}}]
 
         def execute(sql, params: tuple = ()):
@@ -93,6 +96,8 @@ class LabelWorkflowTests(unittest.TestCase):
                     self.assertIn('brand, line', params['instructions'])
                     self.assertEqual(params['reasoning'], {'effort': 'none'})
                     model.pop('match')
+                    if missing_brand:
+                        model['brand'] = None
                     model['grape']='Шампань (или Пино Блан, если требуется уточнение от производителя, но на этикетке не указано)'
                     model['style']='Блан де Блан'
                     model['name']='PRIMUM ALVEUS BLANC DE BLANCS BRUT'
@@ -162,6 +167,12 @@ class LabelWorkflowTests(unittest.TestCase):
             events, _ = self.run_flow(confirm=True)
             return next(e[3] for e in events if e[0] == 'store')
         self.assertEqual(replay(), replay())
+
+    def test_front_without_brand_prompts_then_can_save(self):
+        events, replies = self.run_flow(front_only=True, vintage='2019', missing_brand=True, confirm=True)
+        self.assertIn('Бренд: Primum Alveus', replies[-1]['text'])
+        card = next(e[2] for e in events if e[0] == 'store')
+        self.assertEqual((card['year'],card['brand'],card['winery']),('2019','Primum Alveus',''))
 
     def test_explicit_text_draft_saves_only_after_confirmation(self):
         events, replies = self.run_flow(confirm=True, text_entry='/wine\nНазвание: Саперави\nПроизводитель: Долина\nГод: 2022')

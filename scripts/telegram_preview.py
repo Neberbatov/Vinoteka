@@ -95,6 +95,8 @@ def render_draft(data, web=None):
     year = clean(data.get('vintage'))
     manual_year = year if data.get('manual_vintage') and YEAR.fullmatch(year) else None
     for key,label in (('brand','Бренд'),('line','Линейка')):
+        if key == 'brand' and data.get('manual_brand'):
+            continue
         if value := clean(data.get(key)):
             lines.append(f'{label}: {value}')
     for key, label in FIELDS.items():
@@ -110,8 +112,13 @@ def render_draft(data, web=None):
             lines.append(f'{label}: {value}')
         elif key == 'vintage':
             lines.append('Не указан или не читается: год урожая.')
+    manual = []
     if manual_year:
-        lines.extend(['', 'Указано вами', f'Год урожая: {manual_year}'])
+        manual.append(f'Год урожая: {manual_year}')
+    if data.get('manual_brand') and (value := clean(data.get('brand'))):
+        manual.append(f'Бренд: {value}')
+    if manual:
+        lines.extend(['', 'Указано вами', *manual])
     if (inference := clean(data.get('inferred_style'))) and not clean(data.get('style')):
         lines.extend(['', f'Предположение о типе: {inference}'])
     if web is not None:
